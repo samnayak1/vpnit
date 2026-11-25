@@ -1,0 +1,53 @@
+# vpnit tunnel, one instance per config file:  systemctl enable --now vpnit@server   ->  /etc/vpnit/server.conf
+#
+# Runs as the unprivileged "vpnit" user with exactly one capability, CAP_NET_ADMIN, which is what creating the TUN
+# interface, adding addresses/routes/rules, and binding the UDP port need. Ambient capabilities are inherited by the
+# `ip` commands vpnit runs.
+[Unit]
+Description=vpnit VPN tunnel (%i)
+After=network-online.target vpnit-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vpnit
+Group=vpnit
+ExecStart=/usr/local/bin/vpnit up /etc/vpnit/%i.conf
+Restart=on-failure
+RestartSec=3
+# SIGTERM runs vpnit's shutdown hook (removes policy-routing rules); give it time before SIGKILL.
+TimeoutStopSec=10
+
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+UMask=0077
+
+# Control socket for `vpnit status` (run that as root). Shared by all instances, so keep it when one stops.
+RuntimeDirectory=vpnit
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Environment=VPNIT_RUN_DIR=/run/vpnit
+
+# Hardening: read-only OS, no home dirs, private /tmp, only the TUN device and the socket families vpnit uses.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+# The native binary needs no JIT, so writable+executable memory can be forbidden. Remove this line if you run
+# the JVM jar instead (the JIT compiler needs W+X pages).
+MemoryDenyWriteExecute=yes
+# The native binary uses ~30 MiB; this is a safety net, not a tuning knob.
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

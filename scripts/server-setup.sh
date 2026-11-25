@@ -58,8 +58,10 @@ SYSCTL=$(cat <<EOF
 # Route packets between the VPN interface and the internet.
 net.ipv4.ip_forward = 1
 # No ICMP redirects: when forwarding client->client the packet leaves the interface it came in on, and the kernel
-# would otherwise tell the client to "send it directly", which is meaningless on a tunnel.
+# would otherwise tell the client to "send it directly", which is meaningless on a tunnel. The kernel sends them if
+# "all" OR the interface's own setting allows it; new interfaces (like vpnit0) copy "default".
 net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
 EOF
 )
 
@@ -120,6 +122,5 @@ nft -c -f /etc/vpnit/firewall.nft   # syntax check first: a broken file must not
 nft -f /etc/vpnit/firewall.nft
 echo "nftables: table inet vpnit loaded from /etc/vpnit/firewall.nft"
 echo
-echo "Not yet persistent across reboots. Either add 'include \"/etc/vpnit/firewall.nft\"' to /etc/nftables.conf"
-echo "and 'systemctl enable nftables', or load it from the vpnit systemd unit (milestone 7)."
+echo "To load it at every boot: sudo systemctl enable vpnit-firewall   (installed by scripts/install.sh)"
 echo "Check with: nft list table inet vpnit     Undo: nft delete table inet vpnit"

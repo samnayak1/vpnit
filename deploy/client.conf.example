@@ -1,0 +1,14 @@
+# client.conf (keep it 0600: it holds your private key)
+[Interface]
+PrivateKey = <output of: vpnit genkey>
+Address = 10.99.0.2/24
+Name = vpnit0
+
+[Peer]
+PublicKey = <server's public key>
+Endpoint = <Elastic IP>:51820
+# Full tunnel: everything goes through the server. ::/0 too, so IPv6 can't bypass the VPN (with no IPv6 address
+# inside the tunnel, IPv6 is simply blocked). For split tunnel use only: AllowedIPs = 10.99.0.0/24
+AllowedIPs = 0.0.0.0/0, ::/0
+# Keep the home router's NAT mapping open so the server can reach us at any time.
+PersistentKeepalive = 25

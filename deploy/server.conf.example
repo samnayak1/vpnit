@@ -1,0 +1,15 @@
+# /etc/vpnit/server.conf   (install -m 0640 -g vpnit server.conf /etc/vpnit/server.conf)
+[Interface]
+PrivateKey = <output of: vpnit genkey>
+Address = 10.99.0.1/24
+ListenPort = 51820
+Name = vpnit0
+
+# One [Peer] per client. Give each client its own /32 inside Address's subnet.
+[Peer]
+PublicKey = <laptop's public key>
+AllowedIPs = 10.99.0.2/32
+
+[Peer]
+PublicKey = <phone's public key>
+AllowedIPs = 10.99.0.3/32

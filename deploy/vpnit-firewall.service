@@ -1,0 +1,16 @@
+# Loads the nftables table written by scripts/server-setup.sh at boot, and removes it on stop.
+# Kept separate from the tunnel so the host stays firewalled even if vpnit is stopped or crashes.
+[Unit]
+Description=vpnit firewall and NAT (nftables table inet vpnit)
+Wants=network-pre.target
+Before=network-pre.target
+ConditionPathExists=/etc/vpnit/firewall.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/vpnit/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet vpnit
+
+[Install]
+WantedBy=multi-user.target
