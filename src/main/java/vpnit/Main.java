@@ -1,11 +1,18 @@
 package vpnit;
 
+import vpnit.crypto.Keys;
+import vpnit.engine.Clock;
+import vpnit.engine.Device;
 import vpnit.engine.PlainTunnel;
 import vpnit.sys.NetConfig;
 import vpnit.sys.TunDevice;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.nio.channels.DatagramChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +28,15 @@ public final class Main {
         }
         String cmd = args.removeFirst();
         switch (cmd) {
+            case "genkey" -> System.out.println(Keys.encode(Keys.generatePrivateKey()));
+            case "pubkey" -> pubkey();
+            case "up" -> {
+                if (args.size() != 1) {
+                    usage();
+                    System.exit(2);
+                }
+                up(Path.of(args.getFirst()));
+            }
             case "plain" -> plain(args);
             default -> {
                 usage();
@@ -32,11 +48,41 @@ public final class Main {
     private static void usage() {
         System.err.println("""
                 usage:
-                  vpnit plain <ifname> <address/prefix> <listenPort> <peerHost:peerPort>   UNENCRYPTED tunnel (debug only)
+                  vpnit genkey                 print a new private key
+                  vpnit pubkey < private.key   print the public key for a private key read from stdin
+                  vpnit up <config-file>       create the interface and run the VPN (needs CAP_NET_ADMIN)
+                  vpnit plain <ifname> <address/prefix> <listenPort> <peerHost:peerPort>
+                                               UNENCRYPTED tunnel, for debugging only
 
                 options:
-                  -v, --verbose    debug logging
+                  -v, --verbose    debug logging (or VPNIT_DEBUG=1)
                 """);
+    }
+
+    private static void pubkey() throws Exception {
+        String line = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII)).readLine();
+        if (line == null) throw new IllegalArgumentException("expected a private key on stdin");
+        System.out.println(Keys.encode(Keys.publicKey(Keys.decode(line))));
+    }
+
+    private static void up(Path configFile) throws Exception {
+        Config cfg = Config.load(configFile);
+        Config.Interface ifc = cfg.iface();
+
+        TunDevice tun = TunDevice.open(ifc.name());
+        for (String addr : ifc.addresses()) NetConfig.addAddress(tun.name(), addr);
+        NetConfig.setMtuAndUp(tun.name(), ifc.mtu());
+
+        DatagramChannel udp = DatagramChannel.open().bind(new InetSocketAddress(ifc.listenPort()));
+        int port = ((InetSocketAddress) udp.getLocalAddress()).getPort();
+
+        Device device = new Device(ifc.privateKey(), cfg.peers(), tun, udp, Clock.SYSTEM);
+        Runtime.getRuntime().addShutdownHook(new Thread(device::close, "shutdown"));
+
+        Log.info("%s up: address %s, mtu %d, UDP port %d", tun.name(), String.join(",", ifc.addresses()), ifc.mtu(), port);
+        Log.info("public key %s, %d peer(s)", Keys.encode(Keys.publicKey(ifc.privateKey())), cfg.peers().size());
+        device.start();
+        device.awaitStop();
     }
 
     /** M1: the original TunTunnel, now with automatic interface configuration. */
@@ -59,11 +105,25 @@ public final class Main {
         new PlainTunnel(tun, udp, peer).run();
     }
 
-    static InetSocketAddress parseHostPort(String s) {
+    /** Parses and resolves (DNS) "host:port" or "[v6]:port". */
+    public static InetSocketAddress parseHostPort(String s) {
+        InetSocketAddress u = parseHostPortUnresolved(s);
+        return new InetSocketAddress(u.getHostString(), u.getPort());
+    }
+
+    /** Parses "host:port" or "[v6]:port" without any DNS lookup. */
+    public static InetSocketAddress parseHostPortUnresolved(String s) {
         int i = s.lastIndexOf(':');
         if (i <= 0) throw new IllegalArgumentException("expected host:port, got " + s);
         String host = s.substring(0, i);
-        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1); // [IPv6]:port
-        return new InetSocketAddress(host, Integer.parseInt(s.substring(i + 1)));
+        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+        int port;
+        try {
+            port = Integer.parseInt(s.substring(i + 1));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("bad port in " + s);
+        }
+        if (port < 1 || port > 65535) throw new IllegalArgumentException("port out of range in " + s);
+        return InetSocketAddress.createUnresolved(host, port);
     }
 }

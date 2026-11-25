@@ -1,0 +1,543 @@
+package vpnit.engine;
+
+import vpnit.Config;
+import vpnit.Log;
+import vpnit.crypto.Keys;
+import vpnit.crypto.NoiseHandshake;
+import vpnit.proto.Messages;
+import vpnit.proto.Session;
+import vpnit.sys.PacketDevice;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.DatagramChannel;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The VPN engine: moves packets between a {@link PacketDevice} (TUN) and a UDP socket, encrypting with per-peer
+ * sessions, and runs the handshake and timer state machine.
+ *
+ * <pre>
+ *  tun-reader thread:  TUN ──read──► Router(dst IP) ──► Peer ──► Session.seal ──► UDP send
+ *  udp-reader thread:  UDP receive ──► type? ── INIT ──► respond, create "next" session
+ *                                           ├── RESPONSE ─► create "current" session, flush queue
+ *                                           └── DATA ──► index lookup ──► Session.open ──► check src IP ──► TUN write
+ *  timers thread:      every 250 ms: retry/rekey handshakes, expire sessions, send keepalives
+ * </pre>
+ */
+public final class Device implements AutoCloseable {
+    // Timer constants, taken from the WireGuard whitepaper (section 6).
+    static final long REKEY_AFTER_TIME = TimeUnit.SECONDS.toNanos(120);
+    static final long REJECT_AFTER_TIME = TimeUnit.SECONDS.toNanos(180);
+    static final long REKEY_TIMEOUT = TimeUnit.SECONDS.toNanos(5);
+    static final long REKEY_ATTEMPT_TIME = TimeUnit.SECONDS.toNanos(90);
+    static final long KEEPALIVE_TIMEOUT = TimeUnit.SECONDS.toNanos(10);
+    /** Ignore handshake inits from one peer arriving faster than this (cheap flood protection). */
+    static final long INIT_MIN_INTERVAL = TimeUnit.MILLISECONDS.toNanos(20);
+    static final int MAX_QUEUED_PACKETS = 128;
+    private static final long TICK_MILLIS = 250;
+    private static final int MAX_PACKET = 65535;
+
+    /** What a receiver index refers to: a live session, or (session == null) a handshake we initiated. */
+    private record IndexEntry(Peer peer, Session session) {}
+
+    private final byte[] privateKey;
+    private final List<Peer> peers;
+    private final Map<String, Peer> peersByKey = new HashMap<>();
+    private final Router router;
+    private final PacketDevice tun;
+    private final DatagramChannel udp;
+    private final Clock clock;
+    private final ConcurrentHashMap<Integer, IndexEntry> indexes = new ConcurrentHashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private final ThreadLocal<byte[]> sendBuffer = ThreadLocal.withInitial(() -> new byte[MAX_PACKET + Messages.DATA_OVERHEAD]);
+    private final CountDownLatch stopped = new CountDownLatch(1);
+    private volatile boolean running;
+
+    public Device(byte[] privateKey, List<Config.PeerConfig> peerConfigs, PacketDevice tun, DatagramChannel udp, Clock clock) {
+        this.privateKey = privateKey.clone();
+        this.tun = tun;
+        this.udp = udp;
+        this.clock = clock;
+        List<Peer> list = new ArrayList<>();
+        for (Config.PeerConfig pc : peerConfigs) {
+            InetSocketAddress ep = pc.endpoint() == null ? null : vpnit.Main.parseHostPort(pc.endpoint());
+            if (ep != null && ep.isUnresolved()) throw new IllegalArgumentException("cannot resolve endpoint " + pc.endpoint());
+            Peer p = new Peer(pc.publicKey(), pc.allowedIps(), ep, pc.persistentKeepalive());
+            if (peersByKey.put(Keys.encode(pc.publicKey()), p) != null) {
+                throw new IllegalArgumentException("duplicate peer " + p);
+            }
+            list.add(p);
+        }
+        this.peers = List.copyOf(list);
+        this.router = new Router(peers);
+    }
+
+    public void start() {
+        start(true);
+    }
+
+    /** @param withTimers false in tests, which call {@link #tick()} themselves with a fake clock */
+    void start(boolean withTimers) {
+        running = true;
+        Thread.ofPlatform().name("tun-reader").daemon(true).start(this::tunLoop);
+        Thread.ofPlatform().name("udp-reader").daemon(true).start(this::udpLoop);
+        if (withTimers) Thread.ofPlatform().name("timers").daemon(true).start(this::timerLoop);
+        // Peers with PersistentKeepalive connect immediately instead of waiting for traffic.
+        for (Peer p : peers) {
+            if (p.persistentKeepaliveSeconds() > 0 && p.endpoint != null) initiateHandshake(p);
+        }
+    }
+
+    public void awaitStop() throws InterruptedException {
+        stopped.await();
+    }
+
+    // =====================================================================================================
+    // Loops
+    // =====================================================================================================
+
+    private void tunLoop() {
+        byte[] buf = new byte[MAX_PACKET];
+        try {
+            while (running) {
+                int n = tun.read(buf);
+                try {
+                    onTunPacket(buf, n);
+                } catch (RuntimeException e) {
+                    Log.warn("error handling outgoing packet: %s", e);
+                }
+            }
+        } catch (IOException e) {
+            if (running) Log.warn("TUN read failed, stopping: %s", e.getMessage());
+        } finally {
+            close();
+        }
+    }
+
+    private void udpLoop() {
+        ByteBuffer bb = ByteBuffer.allocate(MAX_PACKET);
+        byte[] plain = new byte[MAX_PACKET];
+        while (running) {
+            InetSocketAddress from;
+            try {
+                bb.clear();
+                from = (InetSocketAddress) udp.receive(bb);
+            } catch (ClosedChannelException e) {
+                break;
+            } catch (IOException e) {
+                Log.warn("UDP receive failed: %s", e.getMessage());
+                continue;
+            }
+            try {
+                onUdpPacket(bb.array(), bb.position(), from, plain);
+            } catch (IOException | RuntimeException e) {
+                Log.warn("error handling packet from %s: %s", from, e);
+            }
+        }
+        close();
+    }
+
+    private void timerLoop() {
+        while (running) {
+            try {
+                Thread.sleep(TICK_MILLIS);
+                tick();
+            } catch (InterruptedException e) {
+                return;
+            } catch (RuntimeException e) {
+                Log.warn("timer error: %s", e);
+            }
+        }
+    }
+
+    // =====================================================================================================
+    // Outgoing: TUN -> UDP
+    // =====================================================================================================
+
+    void onTunPacket(byte[] buf, int n) {
+        int len = IpPacket.length(buf, n);
+        if (len < 0) return;
+        int v = IpPacket.version(buf);
+        Peer peer = router.lookup(buf, IpPacket.destinationOffset(v), IpPacket.addressLength(v));
+        if (peer == null) {
+            Log.debug("no peer for destination, dropping packet");
+            return;
+        }
+        sendData(peer, buf, 0, len);
+    }
+
+    /** Encrypts and sends, or queues the packet and starts a handshake if there's no usable session. */
+    private void sendData(Peer peer, byte[] buf, int off, int len) {
+        long now = clock.nanos();
+        Session s;
+        boolean initiate = false;
+        synchronized (peer) {
+            s = usableSendSession(peer, now);
+            if (s == null) {
+                if (peer.queue.size() >= MAX_QUEUED_PACKETS) peer.queue.removeFirst();
+                byte[] copy = new byte[len];
+                System.arraycopy(buf, off, copy, 0, len);
+                peer.queue.addLast(copy);
+                // As responder with an unconfirmed "next" session, the initiator's first data packet is imminent;
+                // starting our own handshake now would just collide with theirs.
+                initiate = peer.next == null;
+            } else if (s.isInitiator()
+                    && (now - s.createdNanos() >= REKEY_AFTER_TIME || s.messagesSent() >= Session.REKEY_AFTER_MESSAGES)) {
+                initiate = true; // keep using the old session until the new one is ready
+            }
+        }
+        if (s != null) transmit(peer, s, buf, off, len, now);
+        if (initiate) initiateHandshake(peer);
+    }
+
+    private void sendKeepalive(Peer peer) {
+        long now = clock.nanos();
+        Session s;
+        synchronized (peer) {
+            s = usableSendSession(peer, now);
+        }
+        if (s != null) transmit(peer, s, new byte[0], 0, 0, now);
+        else initiateHandshake(peer);
+    }
+
+    private static Session usableSendSession(Peer peer, long now) {
+        Session s = peer.current;
+        if (s == null || s.isDestroyed()) return null;
+        if (now - s.createdNanos() >= REJECT_AFTER_TIME) return null;
+        if (s.messagesSent() >= Session.REJECT_AFTER_MESSAGES) return null;
+        return s;
+    }
+
+    private void transmit(Peer peer, Session s, byte[] buf, int off, int len, long now) {
+        InetSocketAddress ep = peer.endpoint;
+        if (ep == null) return;
+        byte[] out = sendBuffer.get();
+        int n = s.seal(buf, off, len, out);
+        if (n < 0) return;
+        try {
+            udp.send(ByteBuffer.wrap(out, 0, n), ep);
+            peer.lastSentNanos = now;
+        } catch (IOException e) {
+            Log.debug("UDP send to %s failed: %s", ep, e.getMessage());
+        }
+    }
+
+    // =====================================================================================================
+    // Handshake
+    // =====================================================================================================
+
+    /** Starts (or retries) a handshake, at most once per REKEY_TIMEOUT. Needs a known endpoint. */
+    void initiateHandshake(Peer peer) {
+        InetSocketAddress ep;
+        byte[] msg = new byte[Messages.INIT_LEN];
+        synchronized (peer) {
+            ep = peer.endpoint;
+            if (ep == null) return; // e.g. a server that hasn't heard from this client yet
+            long now = clock.nanos();
+            Peer.Pending old = peer.pending;
+            if (old != null && now - old.sentNanos() < REKEY_TIMEOUT) return;
+            long firstAttempt = old != null ? old.firstAttemptNanos() : now;
+            if (old != null) {
+                indexes.remove(old.localIndex());
+                old.handshake().close();
+            }
+            int index = allocateIndex(peer);
+            var hs = new NoiseHandshake.Initiator(privateKey, peer.publicKey());
+            Messages.writeInitHeader(msg, index);
+            hs.writeInit(clock.wallNanos(), msg, Messages.INIT_NOISE_OFFSET);
+            peer.pending = new Peer.Pending(hs, index, now, firstAttempt);
+        }
+        Log.debug("%s: sending handshake init to %s", peer, ep);
+        sendRaw(msg, ep);
+    }
+
+    private void handleInit(byte[] buf, int len, InetSocketAddress from) {
+        if (len != Messages.INIT_LEN) return;
+        NoiseHandshake.Responder r;
+        try {
+            r = NoiseHandshake.Responder.readInit(privateKey, buf, Messages.INIT_NOISE_OFFSET, NoiseHandshake.INIT_LEN);
+        } catch (GeneralSecurityException e) {
+            Log.debug("dropping invalid handshake init from %s: %s", from, e.getMessage());
+            return;
+        }
+        try (r) {
+            Peer peer = peersByKey.get(Keys.encode(r.remoteStatic()));
+            if (peer == null) {
+                Log.debug("handshake init from unknown key %s at %s", Keys.shortId(r.remoteStatic()), from);
+                return;
+            }
+            long now = clock.nanos();
+            byte[] resp = new byte[Messages.RESPONSE_LEN];
+            synchronized (peer) {
+                if (r.timestamp() <= peer.lastInitTimestamp) {
+                    Log.debug("%s: replayed/old handshake init ignored", peer);
+                    return;
+                }
+                if (Peer.since(now, peer.lastInitReceivedNanos) < INIT_MIN_INTERVAL) {
+                    Log.debug("%s: handshake init flood ignored", peer);
+                    return;
+                }
+                int index = allocateIndex(peer);
+                NoiseHandshake.Transport t;
+                try {
+                    t = r.writeResponse(resp, Messages.RESPONSE_NOISE_OFFSET);
+                } catch (GeneralSecurityException e) {
+                    indexes.remove(index);
+                    return;
+                }
+                Session s = new Session(index, Messages.initSender(buf), t, false, now);
+                indexes.put(index, new IndexEntry(peer, s));
+                peer.lastInitTimestamp = r.timestamp();
+                peer.lastInitReceivedNanos = now;
+                discard(peer.next);
+                peer.next = s;
+                peer.endpoint = from;
+                Messages.writeResponseHeader(resp, index, Messages.initSender(buf));
+            }
+            Log.debug("%s: handshake init from %s accepted, sending response", peer, from);
+            sendRaw(resp, from);
+        }
+    }
+
+    private void handleResponse(byte[] buf, int len, InetSocketAddress from) {
+        if (len != Messages.RESPONSE_LEN) return;
+        int ourIndex = Messages.responseReceiver(buf);
+        IndexEntry entry = indexes.get(ourIndex);
+        if (entry == null || entry.session() != null) return;
+        Peer peer = entry.peer();
+        long now = clock.nanos();
+        Session s;
+        List<byte[]> queued;
+        synchronized (peer) {
+            Peer.Pending pending = peer.pending;
+            if (pending == null || pending.localIndex() != ourIndex) return;
+            NoiseHandshake.Transport t;
+            try {
+                t = pending.handshake().readResponse(buf, Messages.RESPONSE_NOISE_OFFSET, NoiseHandshake.RESPONSE_LEN);
+            } catch (GeneralSecurityException e) {
+                Log.debug("%s: invalid handshake response from %s: %s", peer, from, e.getMessage());
+                return; // the retry timer will send a fresh init
+            }
+            pending.handshake().close();
+            peer.pending = null;
+            s = new Session(ourIndex, Messages.responseSender(buf), t, true, now);
+            indexes.put(ourIndex, new IndexEntry(peer, s));
+            discard(peer.previous);
+            peer.previous = peer.current;
+            peer.current = s;
+            peer.endpoint = from;
+            peer.lastHandshakeNanos = now;
+            peer.lastReceivedNanos = now;
+            queued = drainQueue(peer);
+        }
+        Log.info("%s: handshake complete (we initiated), endpoint %s", peer, from);
+        if (queued.isEmpty()) {
+            transmit(peer, s, new byte[0], 0, 0, now); // keepalive: lets the responder confirm the session
+        } else {
+            for (byte[] p : queued) transmit(peer, s, p, 0, p.length, now);
+        }
+    }
+
+    // =====================================================================================================
+    // Incoming: UDP -> TUN
+    // =====================================================================================================
+
+    void onUdpPacket(byte[] buf, int len, InetSocketAddress from, byte[] plain) throws IOException {
+        switch (Messages.type(buf, len)) {
+            case Messages.TYPE_INIT -> handleInit(buf, len, from);
+            case Messages.TYPE_RESPONSE -> handleResponse(buf, len, from);
+            case Messages.TYPE_DATA -> handleData(buf, len, from, plain);
+            default -> Log.debug("dropping unknown message from %s", from);
+        }
+    }
+
+    private void handleData(byte[] buf, int len, InetSocketAddress from, byte[] plain) throws IOException {
+        if (len < Messages.DATA_OVERHEAD) return;
+        IndexEntry entry = indexes.get(Messages.dataReceiver(buf));
+        if (entry == null || entry.session() == null) return;
+        Session s = entry.session();
+        Peer peer = entry.peer();
+        long now = clock.nanos();
+        if (now - s.createdNanos() >= REJECT_AFTER_TIME) return;
+
+        int n = s.open(buf, len, plain);
+        if (n < 0) return; // forged, corrupted, or replayed: drop silently
+
+        // ---- authenticated from here on
+        List<byte[]> queued = List.of();
+        Session sendWith = null;
+        synchronized (peer) {
+            if (s == peer.next) {
+                // Key confirmation: the initiator is using the session we created, so we may send on it too.
+                discard(peer.previous);
+                peer.previous = peer.current;
+                peer.current = s;
+                peer.next = null;
+                peer.lastHandshakeNanos = now;
+                queued = drainQueue(peer);
+                sendWith = s;
+                Log.info("%s: handshake complete (we responded), endpoint %s", peer, from);
+            }
+            if (!from.equals(peer.endpoint)) {
+                if (peer.endpoint != null) Log.info("%s: roamed from %s to %s", peer, peer.endpoint, from);
+                peer.endpoint = from; // safe: the packet just proved it came from this peer
+            }
+        }
+        peer.lastReceivedNanos = now;
+        for (byte[] p : queued) transmit(peer, sendWith, p, 0, p.length, now);
+
+        if (n == 0) return; // keepalive
+
+        int ipLen = IpPacket.length(plain, n);
+        if (ipLen < 0) {
+            Log.debug("%s: decrypted packet is not valid IP", peer);
+            return;
+        }
+        int v = IpPacket.version(plain);
+        if (router.lookup(plain, IpPacket.sourceOffset(v), IpPacket.addressLength(v)) != peer) {
+            Log.debug("%s: source address not in its AllowedIPs, dropping", peer);
+            return;
+        }
+        peer.lastDataReceivedNanos = now;
+        tun.write(plain, 0, ipLen);
+    }
+
+    // =====================================================================================================
+    // Timers
+    // =====================================================================================================
+
+    /** Called every 250 ms. */
+    void tick() {
+        long now = clock.nanos();
+        for (Peer peer : peers) {
+            boolean initiate = false;
+            boolean keepalive = false;
+            synchronized (peer) {
+                // 1. Expire old sessions: keys older than REJECT_AFTER_TIME are never used again.
+                if (peer.current != null && now - peer.current.createdNanos() >= REJECT_AFTER_TIME) {
+                    discard(peer.current);
+                    peer.current = null;
+                }
+                if (peer.previous != null && now - peer.previous.createdNanos() >= REJECT_AFTER_TIME) {
+                    discard(peer.previous);
+                    peer.previous = null;
+                }
+                if (peer.next != null && now - peer.next.createdNanos() >= REJECT_AFTER_TIME) {
+                    discard(peer.next);
+                    peer.next = null;
+                }
+
+                // 2. Handshake retries / give up / time-based rekey.
+                Peer.Pending pending = peer.pending;
+                if (pending != null) {
+                    if (now - pending.firstAttemptNanos() >= REKEY_ATTEMPT_TIME) {
+                        Log.info("%s: no handshake response for %ds, giving up (queued packets dropped)",
+                                peer, TimeUnit.NANOSECONDS.toSeconds(REKEY_ATTEMPT_TIME));
+                        indexes.remove(pending.localIndex());
+                        pending.handshake().close();
+                        peer.pending = null;
+                        peer.queue.clear();
+                    } else if (now - pending.sentNanos() >= REKEY_TIMEOUT) {
+                        initiate = true;
+                    }
+                } else if (peer.current != null && peer.current.isInitiator()
+                        && now - peer.current.createdNanos() >= REKEY_AFTER_TIME) {
+                    initiate = true;
+                }
+
+                // 3. Passive keepalive: we received data but have sent nothing since, so tell the peer we're alive.
+                if (peer.current != null && peer.lastDataReceivedNanos != Peer.NEVER
+                        && (peer.lastSentNanos == Peer.NEVER || peer.lastSentNanos < peer.lastDataReceivedNanos)
+                        && now - peer.lastDataReceivedNanos >= KEEPALIVE_TIMEOUT) {
+                    keepalive = true;
+                }
+
+                // 4. Persistent keepalive: keep NAT/conntrack mappings open even when idle.
+                int pk = peer.persistentKeepaliveSeconds();
+                if (pk > 0 && Peer.since(now, peer.lastSentNanos) >= TimeUnit.SECONDS.toNanos(pk)) {
+                    keepalive = true;
+                }
+            }
+            if (initiate) initiateHandshake(peer);
+            if (keepalive) sendKeepalive(peer);
+        }
+    }
+
+    // =====================================================================================================
+    // Helpers
+    // =====================================================================================================
+
+    /** Picks an unused random index and reserves it as a pending-handshake entry. */
+    private int allocateIndex(Peer peer) {
+        while (true) {
+            int i = random.nextInt();
+            if (indexes.putIfAbsent(i, new IndexEntry(peer, null)) == null) return i;
+        }
+    }
+
+    private void discard(Session s) {
+        if (s == null) return;
+        indexes.remove(s.localIndex());
+        s.destroy();
+    }
+
+    private static List<byte[]> drainQueue(Peer peer) {
+        if (peer.queue.isEmpty()) return List.of();
+        List<byte[]> out = new ArrayList<>(peer.queue);
+        peer.queue.clear();
+        return out;
+    }
+
+    private void sendRaw(byte[] msg, InetSocketAddress to) {
+        try {
+            udp.send(ByteBuffer.wrap(msg), to);
+        } catch (IOException e) {
+            Log.debug("UDP send to %s failed: %s", to, e.getMessage());
+        }
+    }
+
+    // ---- for tests and status output
+    Peer peer(byte[] publicKey) {
+        return peersByKey.get(Keys.encode(publicKey));
+    }
+
+    @Override
+    public void close() {
+        if (!running && stopped.getCount() == 0) return;
+        running = false;
+        try {
+            udp.close();
+        } catch (IOException ignored) {
+        }
+        try {
+            tun.close();
+        } catch (IOException ignored) {
+        }
+        for (Peer p : peers) {
+            synchronized (p) {
+                discard(p.current);
+                discard(p.previous);
+                discard(p.next);
+                p.current = p.previous = p.next = null;
+                if (p.pending != null) {
+                    p.pending.handshake().close();
+                    p.pending = null;
+                }
+                p.queue.clear();
+            }
+        }
+        java.util.Arrays.fill(privateKey, (byte) 0);
+        stopped.countDown();
+    }
+}
