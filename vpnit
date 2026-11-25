@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Launcher: runs target/vpnit.jar with GraalVM's java (or $JAVA_HOME / PATH java). Build first: mvn package
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  JAVA="$JAVA_HOME/bin/java"
+elif [[ -x "$HOME/.local/graalvm/bin/java" ]]; then
+  JAVA="$HOME/.local/graalvm/bin/java"
+else
+  JAVA=java
+fi
+exec "$JAVA" ${VPNIT_JAVA_OPTS:-} -jar "$DIR/target/vpnit.jar" "$@"

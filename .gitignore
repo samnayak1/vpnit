@@ -1,0 +1,9 @@
+target/
+*.class
+*.log
+# Config files contain private keys
+*.conf
+!deploy/*.conf.example
+.idea/
+.vscode/
+*.iml
