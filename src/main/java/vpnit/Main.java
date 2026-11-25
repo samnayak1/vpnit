@@ -41,6 +41,7 @@ public final class Main {
                 up(Path.of(args.getFirst()));
             }
             case "status" -> status(args);
+            case "selftest" -> System.exit(SelfTest.run());
             case "plain" -> plain(args);
             default -> {
                 usage();
@@ -56,6 +57,7 @@ public final class Main {
                   vpnit pubkey < private.key   print the public key for a private key read from stdin
                   vpnit up <config-file>       create the interface and run the VPN (needs CAP_NET_ADMIN)
                   vpnit status [ifname]        show peers, handshakes and traffic of running interfaces
+                  vpnit selftest               check crypto and protocol in-process (no root needed)
                   vpnit plain <ifname> <address/prefix> <listenPort> <peerHost:peerPort>
                                                UNENCRYPTED tunnel, for debugging only
 

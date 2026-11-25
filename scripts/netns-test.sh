@@ -12,33 +12,43 @@
 #   multi      A and C are both clients of B; A pings C through B (hub and spoke); `vpnit status` on B
 #   full       A is a full-tunnel client (AllowedIPs 0.0.0.0/0); C plays "the internet" behind B.
 #              A reaches C only through the tunnel; the rules are removed again when A stops.
+#   limited    "full", but vpnit runs with CAP_NET_ADMIN as its only capability (as under systemd)
 #
 # Needs no sudo: it re-runs itself inside an unprivileged user namespace (`unshare -r`), where it is
 # "root" for networking purposes only. Also works when run as real root.
+# VPNIT_BIN=target/vpnit-native runs the tests against the GraalVM native binary.
 #
-# usage: scripts/netns-test.sh [encrypted|plain|multi|full|all]
+# usage: scripts/netns-test.sh [encrypted|plain|multi|full|limited|all]
 set -euo pipefail
 
 MODE="${1:-encrypted}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VPNIT="$ROOT/vpnit"
+VPNIT="${VPNIT_BIN:-$ROOT/vpnit}"   # VPNIT_BIN=target/vpnit-native tests the GraalVM native binary
 PATTERN=deadbeefcafef00d   # ping fills its payload with this; we look for it on the wire
 
 if [[ "$MODE" == all ]]; then
-  for m in plain encrypted multi full; do "$0" "$m" || exit 1; echo; done
+  for m in plain encrypted multi full limited; do "$0" "$m" || exit 1; echo; done
   echo "ALL PASSED"; exit 0
 fi
 
 if [[ -z "${VPNIT_IN_NS:-}" ]]; then
-  [[ -f "$ROOT/target/vpnit.jar" ]] || { echo "build first: mvn -q package -DskipTests"; exit 1; }
-  exec unshare --user --map-root-user --net --fork env VPNIT_IN_NS=1 "$0" "$@"
+  [[ -n "${VPNIT_BIN:-}" || -f "$ROOT/target/vpnit.jar" ]] || { echo "build first: mvn -q package -DskipTests"; exit 1; }
+  [[ -z "${VPNIT_BIN:-}" ]] || VPNIT_BIN="$(realpath "$VPNIT_BIN")"; export VPNIT_BIN
+  # --pid --mount-proc: a private PID namespace. When this script (its PID 1) exits, the kernel kills every process
+  # left in it, so no vpnit instance can outlive the test, however it was started (background subshells,
+  # nsenter, ...). A plain `kill $!` on a backgrounded shell function only kills the subshell, not its children.
+  exec unshare --user --map-root-user --net --pid --mount-proc --fork env VPNIT_IN_NS=1 "$0" "$@"
 fi
 
 WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
-  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-  wait 2>/dev/null || true
+  # SIGTERM everything in our PID namespace except ourselves, so vpnit runs its shutdown hooks (and a tracing agent,
+  # if any, writes its output). The namespace teardown on exit is the backstop.
+  for p in $(ps -e -o pid=); do
+    [[ $p == $$ ]] || kill -TERM "$p" 2>/dev/null || true   # some (e.g. ps itself) have already exited
+  done
+  sleep 1
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -68,7 +78,8 @@ inB ip addr add 192.168.88.1/24 dev vethB2; inB ip link set vethB2 up
 inC ip addr add 192.168.88.2/24 dev vethC; inC ip link set vethC up
 # B is configured like scripts/server-setup.sh does: it routes between interfaces, and doesn't send ICMP redirects
 # (the kernel sends them if conf/all OR conf/<dev> allows it, so vpnit's per-device switch alone isn't enough).
-inB sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward; echo 0 > /proc/sys/net/ipv4/conf/all/send_redirects'
+inB sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward; echo 0 > /proc/sys/net/ipv4/conf/all/send_redirects;
+           echo 0 > /proc/sys/net/ipv4/conf/default/send_redirects'
 
 # ---------------------------------------------------------------------------------------------- helpers
 key() { "$VPNIT" genkey; }
@@ -83,10 +94,11 @@ wait_for_iface() { # <runner-or-empty> <ifname>
 }
 
 # run <name> <runner-or-empty> <args...>: start vpnit in the background, logging to $WORK/<name>.log
+WRAP=""   # optional command prefix for vpnit (used by the "limited" mode)
 run() {
   local name=$1 runner=$2; shift 2
   mkdir -p "$WORK/run-$name"
-  VPNIT_RUN_DIR="$WORK/run-$name" $runner "$VPNIT" -v "$@" >"$WORK/$name.log" 2>&1 &
+  VPNIT_RUN_DIR="$WORK/run-$name" $runner $WRAP "$VPNIT" -v "$@" >"$WORK/$name.log" 2>&1 &
   PIDS+=($!)
   LAST_PID=$!
 }
@@ -157,6 +169,10 @@ case "$MODE" in
     run a "" up "$WORK/a.conf"
     wait_for_iface "" tunA; wait_for_iface inB tunB
     ping_sniffed "" 10.99.0.1 absent
+
+    echo "== flood: 5000 x 1000-byte pings, then memory of each vpnit process"
+    ping -f -c 5000 -s 1000 -q 10.99.0.1 | grep -E 'transmitted|rtt' || fail "flood ping"
+    ps -e -o rss=,args= | grep '[ ]up /' | awk '{printf "  RSS %6.1f MiB  %s\n", $1/1024, $NF}'
     ;;
 
   # -------------------------------------------------------------------------------------------- multi
@@ -181,8 +197,14 @@ AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
     [[ $(grep -c 'latest handshake: [0-9]' "$WORK/status.out") == 2 ]] || fail "expected 2 peers with handshakes"
     ;;
 
-  # -------------------------------------------------------------------------------------------- full
-  full)
+  # -------------------------------------------------------------------------------------------- full / limited
+  # "limited" is "full" with both vpnit processes (and the `ip` commands they run) restricted to the single
+  # capability CAP_NET_ADMIN, which is what the systemd unit grants. Proves nothing else is needed.
+  full|limited)
+    if [[ "$MODE" == limited ]]; then
+      WRAP="setpriv --bounding-set=-all,+net_admin --inh-caps=-all,+net_admin --ambient-caps=-all,+net_admin"
+      echo "== vpnit runs with capabilities: CAP_NET_ADMIN only"
+    fi
     server_conf >"$WORK/b.conf"
     client_conf "$A_PRIV" 10.99.0.2/24 tunA 0.0.0.0/0 192.168.77.2:51820 >"$WORK/a.conf"
     # C ("the internet") routes replies for the VPN subnet back to B. On EC2, NAT on B does this job instead.
@@ -196,6 +218,12 @@ AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
     A_PID=$LAST_PID
     wait_for_iface "" tunA; wait_for_iface inB tunB
     sleep 0.5
+    if [[ "$MODE" == limited ]]; then
+      pid=$(ps -e -o pid=,args= | grep '[ ]up .*a.conf' | awk '{print $1}' | head -1)
+      echo "== capabilities of A's vpnit (pid $pid):"
+      grep -E 'CapEff|CapBnd' "/proc/$pid/status" | sed 's/^/   /'
+      grep -q 'CapBnd:.*0000000000001000' "/proc/$pid/status" || fail "expected bounding set = CAP_NET_ADMIN only"
+    fi
 
     echo "== policy rules on A"; ip rule | tee "$WORK/rules.out"
     grep -q 'ipproto udp sport' "$WORK/rules.out" || fail "missing own-UDP exception rule"

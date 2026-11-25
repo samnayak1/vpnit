@@ -94,4 +94,47 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          GraalVM native image:  JAVA_HOME=~/.local/graalvm mvn -Pnative package   ->  target/vpnit-native
+          FFM downcalls and reflection are declared in src/main/resources/META-INF/native-image/vpnit/vpnit/,
+          generated with the tracing agent (see README).
+        -->
+        <profile>
+            <id>native</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>1.1.18</version>
+                        <extensions>true</extensions>
+                        <executions>
+                            <execution>
+                                <id>build-native</id>
+                                <goals><goal>compile-no-fork</goal></goals>
+                                <phase>package</phase>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <imageName>vpnit-native</imageName>
+                            <mainClass>vpnit.Main</mainClass>
+                            <buildArgs>
+                                <!-- FFM (java.lang.foreign) support in native images; still flagged experimental in GraalVM 25. -->
+                                <buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
+                                <buildArg>-H:+ForeignAPISupport</buildArg>
+                                <buildArg>-H:-UnlockExperimentalVMOptions</buildArg>
+                                <!-- Default heap cap for this small daemon; override at run time with -Xmx. -->
+                                <buildArg>-R:MaxHeapSize=64m</buildArg>
+                                <!-- Build-time memory for native-image itself (the build machine had ~2 GB free). -->
+                                <buildArg>-J-Xmx3g</buildArg>
+                                <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                            </buildArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
