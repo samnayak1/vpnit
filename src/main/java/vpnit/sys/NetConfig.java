@@ -24,6 +24,23 @@ public final class NetConfig {
         ip("link", "set", "dev", dev, "mtu", Integer.toString(mtu), "up");
     }
 
+    /**
+     * Turns off ICMP redirects for the interface. When a server forwards client-to-client traffic, the packet leaves
+     * through the same TUN it arrived on, and the kernel would answer with "redirect: send it to the other client
+     * directly". On a point-to-point tunnel that advice is useless, and it reveals topology. Best effort.
+     *
+     * <p>The kernel sends redirects if {@code conf/all/send_redirects} OR the per-device setting is 1, so a server must
+     * also set {@code net.ipv4.conf.all.send_redirects=0} (scripts/server-setup.sh does). We don't change the
+     * host-wide setting from here.
+     */
+    public static void disableRedirects(String dev) {
+        try {
+            java.nio.file.Files.writeString(java.nio.file.Path.of("/proc/sys/net/ipv4/conf", dev, "send_redirects"), "0");
+        } catch (IOException | RuntimeException e) {
+            vpnit.Log.debug("could not disable ICMP redirects on %s: %s", dev, e.getMessage());
+        }
+    }
+
     /** {@code ip route add <cidr> dev <dev>}. */
     public static void addRoute(String dev, String cidr) throws IOException {
         ip("route", "add", cidr, "dev", dev);

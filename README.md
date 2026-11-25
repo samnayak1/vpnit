@@ -58,26 +58,58 @@ sudo ./vpnit up client.conf      # on the client
 ping 10.99.0.1                   # from the client
 ```
 
-`up` creates the TUN interface, sets its address and MTU, and runs until killed. It needs root or `CAP_NET_ADMIN`.
-For now it only adds the subnet route from `Address`. Full-tunnel routing, NAT and the firewall are later milestones.
+`up` creates the TUN interface, sets its address and MTU, installs routes for the peers' AllowedIPs, and runs until
+killed (Ctrl+C / SIGTERM removes what it added). It needs root or `CAP_NET_ADMIN`.
+
+```sh
+sudo ./vpnit status          # like `wg show`: endpoints, latest handshake, traffic per peer
+```
+
+### Full tunnel (send all client traffic through the server)
+
+Put `AllowedIPs = 0.0.0.0/0, ::/0` in the client's `[Peer]`. vpnit then sets up policy routing instead of touching
+the main routing table:
+
+```
+32760: from all ipproto udp sport <vpnit port> lookup main      # vpnit's own encrypted UDP: normal route
+32761: from all lookup main suppress_prefixlength 0             # LAN and specific routes still work
+32762: from all lookup 51820                                    # everything else: default dev vpnit0
+```
+
+DNS is not changed. Point the client at a resolver you trust (e.g. via `resolvectl dns vpnit0 1.1.1.1`).
+
+### Server setup (forwarding, firewall, NAT)
+
+```sh
+scripts/server-setup.sh --wan ens5 --dry-run                    # show what it would do
+sudo scripts/server-setup.sh --wan ens5 --ssh-from <your-ip>/32
+```
+
+This enables IP forwarding, turns off ICMP redirects, and loads an nftables table `inet vpnit` with
+an input firewall (SSH and the VPN port only), forwarding for VPN clients, masquerading NAT, and TCP MSS clamping.
+It never flushes other tables. It has only been dry-run tested, because `nft` wasn't available on the development machine.
 
 ## Test
 
 ```sh
 mvn test                              # unit + engine tests (two devices over localhost UDP, fake TUN, fake clock)
-scripts/netns-test.sh encrypted       # real end-to-end test in two network namespaces, no sudo needed
-scripts/netns-test.sh plain           # the same with the unencrypted debug tunnel
+scripts/netns-test.sh all             # real end-to-end tests in three network namespaces, no sudo needed
 ```
 
-The namespace test sniffs the "wire" between the namespaces and checks that the ping payload is visible in
-plain mode and **not** visible in encrypted mode.
+| Mode        | What it checks                                                                                 |
+|-------------|------------------------------------------------------------------------------------------------|
+| `plain`     | Unencrypted debug tunnel works, and the ping payload **is** visible on the wire                |
+| `encrypted` | Encrypted tunnel works, the payload is **not** visible, near-MTU packets with DF pass          |
+| `multi`     | Two clients on one server; client-to-client through the server; `vpnit status`                 |
+| `full`      | Full tunnel to an "internet" host behind the server; LAN stays direct; rules removed on exit   |
 
 ## Layout
 
 ```
 src/main/java/vpnit/
   Main.java, Config.java, Log.java   CLI, WireGuard-style config parser, logging
-  sys/      LibC (FFM + errno), TunDevice, NetConfig (`ip` commands), PacketDevice
+  ControlSocket.java                 Unix socket the daemon answers `vpnit status` on
+  sys/      LibC (FFM + errno), TunDevice, NetConfig (`ip` commands), Routing (routes + policy rules), PacketDevice
   crypto/   Keys (X25519), NoiseHandshake (IK initiator/responder)
   proto/    Messages (wire format), Session (AEAD + counters), ReplayWindow, Cidr
   engine/   Device (loops, handshake state machine, timers), Peer, Router, IpPacket, PlainTunnel
@@ -98,8 +130,8 @@ An empty DATA message is a keepalive. The overhead per packet is 32 bytes plus o
 - [x] M1: FFM/TUN layer, plaintext tunnel, rootless namespace test
 - [x] M2: keys, Noise IK, wire format, sessions, replay window
 - [x] M3: config, peers, cryptokey routing, handshake/rekey/expiry timers, keepalives, roaming
-- [ ] M4: multi-peer server testing, status command
-- [ ] M5: OS integration: AllowedIPs routes, full tunnel (fwmark / policy routing), server NAT + MSS clamping scripts
+- [x] M4: multi-peer server, roaming test, `vpnit status` over a Unix control socket
+- [x] M5: AllowedIPs routes, full tunnel via policy routing, server forwarding/NAT/firewall/MSS-clamping script
 - [ ] M6: GraalVM native image
 - [ ] M7: EC2 deployment (systemd unit, nftables, security group checklist)
 

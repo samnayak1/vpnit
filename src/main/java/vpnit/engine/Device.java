@@ -228,6 +228,7 @@ public final class Device implements AutoCloseable {
         try {
             udp.send(ByteBuffer.wrap(out, 0, n), ep);
             peer.lastSentNanos = now;
+            peer.txBytes.addAndGet(n);
         } catch (IOException e) {
             Log.debug("UDP send to %s failed: %s", ep, e.getMessage());
         }
@@ -259,7 +260,7 @@ public final class Device implements AutoCloseable {
             peer.pending = new Peer.Pending(hs, index, now, firstAttempt);
         }
         Log.debug("%s: sending handshake init to %s", peer, ep);
-        sendRaw(msg, ep);
+        sendRaw(peer, msg, ep);
     }
 
     private void handleInit(byte[] buf, int len, InetSocketAddress from) {
@@ -303,10 +304,11 @@ public final class Device implements AutoCloseable {
                 discard(peer.next);
                 peer.next = s;
                 peer.endpoint = from;
+                peer.rxBytes.addAndGet(len);
                 Messages.writeResponseHeader(resp, index, Messages.initSender(buf));
             }
             Log.debug("%s: handshake init from %s accepted, sending response", peer, from);
-            sendRaw(resp, from);
+            sendRaw(peer, resp, from);
         }
     }
 
@@ -339,6 +341,7 @@ public final class Device implements AutoCloseable {
             peer.endpoint = from;
             peer.lastHandshakeNanos = now;
             peer.lastReceivedNanos = now;
+            peer.rxBytes.addAndGet(len);
             queued = drainQueue(peer);
         }
         Log.info("%s: handshake complete (we initiated), endpoint %s", peer, from);
@@ -395,6 +398,7 @@ public final class Device implements AutoCloseable {
             }
         }
         peer.lastReceivedNanos = now;
+        peer.rxBytes.addAndGet(len);
         for (byte[] p : queued) transmit(peer, sendWith, p, 0, p.length, now);
 
         if (n == 0) return; // keepalive
@@ -499,17 +503,82 @@ public final class Device implements AutoCloseable {
         return out;
     }
 
-    private void sendRaw(byte[] msg, InetSocketAddress to) {
+    private void sendRaw(Peer peer, byte[] msg, InetSocketAddress to) {
         try {
             udp.send(ByteBuffer.wrap(msg), to);
+            peer.txBytes.addAndGet(msg.length);
         } catch (IOException e) {
             Log.debug("UDP send to %s failed: %s", to, e.getMessage());
         }
     }
 
-    // ---- for tests and status output
+    // ---- for tests
     Peer peer(byte[] publicKey) {
         return peersByKey.get(Keys.encode(publicKey));
+    }
+
+    // =====================================================================================================
+    // Status (what `vpnit status` prints, modelled on `wg show`)
+    // =====================================================================================================
+
+    public String status() {
+        long now = clock.nanos();
+        StringBuilder sb = new StringBuilder();
+        sb.append("interface: ").append(tun.name()).append('\n');
+        sb.append("  public key: ").append(Keys.encode(Keys.publicKey(privateKey))).append('\n');
+        try {
+            sb.append("  listening port: ").append(((InetSocketAddress) udp.getLocalAddress()).getPort()).append('\n');
+        } catch (IOException e) {
+            sb.append("  listening port: (closed)\n");
+        }
+        for (Peer p : peers) {
+            InetSocketAddress ep = p.endpoint;
+            sb.append('\n');
+            sb.append("peer: ").append(Keys.encode(p.publicKey())).append('\n');
+            sb.append("  endpoint: ").append(ep == null ? "(none yet)" : ep.getAddress().getHostAddress() + ":" + ep.getPort()).append('\n');
+            sb.append("  allowed ips: ").append(p.allowedIps().isEmpty() ? "(none)"
+                    : String.join(", ", p.allowedIps().stream().map(Object::toString).toList())).append('\n');
+            long hs = p.lastHandshakeNanos;
+            sb.append("  latest handshake: ").append(hs == Peer.NEVER ? "never" : ago(now - hs)).append('\n');
+            sb.append("  transfer: ").append(bytes(p.rxBytes.get())).append(" received, ")
+                    .append(bytes(p.txBytes.get())).append(" sent\n");
+            if (p.persistentKeepaliveSeconds() > 0) {
+                sb.append("  persistent keepalive: every ").append(p.persistentKeepaliveSeconds()).append(" seconds\n");
+            }
+            synchronized (p) {
+                Session s = p.current;
+                sb.append("  session: ");
+                if (s != null) {
+                    sb.append("active, ").append(s.isInitiator() ? "we initiated" : "they initiated")
+                            .append(", key age ").append(ago(now - s.createdNanos()).replace(" ago", ""));
+                } else {
+                    sb.append("none");
+                }
+                if (p.pending != null) sb.append(" (handshake in progress)");
+                if (!p.queue.isEmpty()) sb.append(", ").append(p.queue.size()).append(" packet(s) queued");
+                sb.append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String ago(long nanos) {
+        long s = TimeUnit.NANOSECONDS.toSeconds(nanos);
+        if (s < 60) return s + " second" + (s == 1 ? "" : "s") + " ago";
+        long m = s / 60;
+        return m + " minute" + (m == 1 ? "" : "s") + ", " + (s % 60) + " seconds ago";
+    }
+
+    private static String bytes(long b) {
+        if (b < 1024) return b + " B";
+        String[] units = {"KiB", "MiB", "GiB", "TiB"};
+        double v = b;
+        int i = -1;
+        do {
+            v /= 1024;
+            i++;
+        } while (v >= 1024 && i < units.length - 1);
+        return String.format("%.2f %s", v, units[i]);
     }
 
     @Override

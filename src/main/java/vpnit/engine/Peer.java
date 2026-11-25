@@ -8,6 +8,7 @@ import vpnit.proto.Session;
 import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Everything we know about one remote peer. Mutable state is guarded by {@code synchronized (peer)};
@@ -44,6 +45,10 @@ final class Peer {
     long lastInitTimestamp = Long.MIN_VALUE;
     long lastInitReceivedNanos = NEVER;
     final ArrayDeque<byte[]> queue = new ArrayDeque<>();
+
+    // ---- statistics (UDP bytes, like `wg show`)
+    final AtomicLong rxBytes = new AtomicLong();
+    final AtomicLong txBytes = new AtomicLong();
 
     // ---- timer bookkeeping
     volatile long lastSentNanos = NEVER;

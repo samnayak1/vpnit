@@ -1,21 +1,33 @@
 #!/usr/bin/env bash
-# End-to-end test: two vpnit instances in two network namespaces, joined by a veth pair ("the internet"),
-# then ping through the tunnel while sniffing the veth to check what an eavesdropper would see.
+# End-to-end tests with real TUN devices in three network namespaces:
 #
-#   ns A ("client", this shell)                ns B ("server")
-#   tunA: 10.99.0.1 ── vpnit ──UDP──► veth ──► vpnit ── tunB: 10.99.0.2
-#   vethA: 192.168.77.1                        vethB: 192.168.77.2
+#        ns A                          ns B ("server")                     ns C
+#   vethA 192.168.77.1  <------->  vethB 192.168.77.2
+#                                  vethB2 192.168.88.1  <------->  vethC 192.168.88.2
+#   tunA  10.99.0.2                tunB  10.99.0.1                 (tunC 10.99.0.3 in multi mode)
+#
+# Modes:
+#   encrypted  A <-> B tunnel; sniff the A-B link to prove the payload is not visible        (default)
+#   plain      same with the unencrypted debug tunnel; the payload IS visible
+#   multi      A and C are both clients of B; A pings C through B (hub and spoke); `vpnit status` on B
+#   full       A is a full-tunnel client (AllowedIPs 0.0.0.0/0); C plays "the internet" behind B.
+#              A reaches C only through the tunnel; the rules are removed again when A stops.
 #
 # Needs no sudo: it re-runs itself inside an unprivileged user namespace (`unshare -r`), where it is
 # "root" for networking purposes only. Also works when run as real root.
 #
-# usage: scripts/netns-test.sh [encrypted|plain]      (default: encrypted)
+# usage: scripts/netns-test.sh [encrypted|plain|multi|full|all]
 set -euo pipefail
 
 MODE="${1:-encrypted}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VPNIT="$ROOT/vpnit"
 PATTERN=deadbeefcafef00d   # ping fills its payload with this; we look for it on the wire
+
+if [[ "$MODE" == all ]]; then
+  for m in plain encrypted multi full; do "$0" "$m" || exit 1; echo; done
+  echo "ALL PASSED"; exit 0
+fi
 
 if [[ -z "${VPNIT_IN_NS:-}" ]]; then
   [[ -f "$ROOT/target/vpnit.jar" ]] || { echo "build first: mvn -q package -DskipTests"; exit 1; }
@@ -31,92 +43,176 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- namespace B: a nested network namespace kept alive by a sleeping process
-unshare --net sleep infinity &
-B_PID=$!
-PIDS+=("$B_PID")
+fail() {
+  echo "FAIL: $*"
+  for f in "$WORK"/*.log; do echo "--- $(basename "$f")"; cat "$f"; done
+  exit 1
+}
+
+# ---------------------------------------------------------------------------------------------- topology
+unshare --net sleep infinity & B_PID=$!; PIDS+=("$B_PID")
+unshare --net sleep infinity & C_PID=$!; PIDS+=("$C_PID")
 sleep 0.2
 inB() { nsenter --target "$B_PID" --net -- "$@"; }
+inC() { nsenter --target "$C_PID" --net -- "$@"; }
 
-# --- the "physical" link between A and B
-ip link set lo up
-inB ip link set lo up
+ip link set lo up; inB ip link set lo up; inC ip link set lo up
 ip link add vethA type veth peer name vethB
 ip link set vethB netns "$B_PID"
-ip addr add 192.168.77.1/24 dev vethA && ip link set vethA up
-inB ip addr add 192.168.77.2/24 dev vethB
-inB ip link set vethB up
+ip link add vethB2 type veth peer name vethC
+ip link set vethB2 netns "$B_PID"
+ip link set vethC netns "$C_PID"
+ip addr add 192.168.77.1/24 dev vethA; ip link set vethA up
+inB ip addr add 192.168.77.2/24 dev vethB; inB ip link set vethB up
+inB ip addr add 192.168.88.1/24 dev vethB2; inB ip link set vethB2 up
+inC ip addr add 192.168.88.2/24 dev vethC; inC ip link set vethC up
+# B is configured like scripts/server-setup.sh does: it routes between interfaces, and doesn't send ICMP redirects
+# (the kernel sends them if conf/all OR conf/<dev> allows it, so vpnit's per-device switch alone isn't enough).
+inB sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward; echo 0 > /proc/sys/net/ipv4/conf/all/send_redirects'
+
+# ---------------------------------------------------------------------------------------------- helpers
+key() { "$VPNIT" genkey; }
+pub() { echo "$1" | "$VPNIT" pubkey; }
 
 wait_for_iface() { # <runner-or-empty> <ifname>
   for _ in $(seq 1 100); do
     if $1 ip link show "$2" 2>/dev/null | grep -q 'state UNKNOWN\|state UP'; then return 0; fi
     sleep 0.1
   done
-  echo "interface $2 did not come up"; cat "$WORK"/*.log; return 1
+  fail "interface $2 did not come up"
 }
 
-case "$MODE" in
-  plain)
-    inB "$VPNIT" plain tunB 10.99.0.2/24 51820 192.168.77.1:51820 >"$WORK/b.log" 2>&1 &
-    PIDS+=($!)
-    "$VPNIT" plain tunA 10.99.0.1/24 51820 192.168.77.2:51820 >"$WORK/a.log" 2>&1 &
-    PIDS+=($!)
-    EXPECT=FOUND
-    ;;
-  encrypted)
-    A_PRIV=$("$VPNIT" genkey); A_PUB=$(echo "$A_PRIV" | "$VPNIT" pubkey)
-    B_PRIV=$("$VPNIT" genkey); B_PUB=$(echo "$B_PRIV" | "$VPNIT" pubkey)
-    cat >"$WORK/server.conf" <<EOF
+# run <name> <runner-or-empty> <args...>: start vpnit in the background, logging to $WORK/<name>.log
+run() {
+  local name=$1 runner=$2; shift 2
+  mkdir -p "$WORK/run-$name"
+  VPNIT_RUN_DIR="$WORK/run-$name" $runner "$VPNIT" -v "$@" >"$WORK/$name.log" 2>&1 &
+  PIDS+=($!)
+  LAST_PID=$!
+}
+
+# ping_sniffed <runner-or-empty> <target> <expect FOUND|absent>: ping with a marker payload while sniffing vethA
+ping_sniffed() {
+  local runner=$1 target=$2 expect=$3
+  python3 "$ROOT/scripts/sniff.py" vethA 4 "$PATTERN" >"$WORK/sniff.out" &
+  local sniff=$!
+  sleep 0.3
+  $runner ping -c 3 -W 2 -p "$PATTERN" "$target" || fail "ping $target"
+  # Near-MTU packet with Don't Fragment: 1372 + 28 = 1400 bytes inside the 1420-byte tunnel MTU.
+  $runner ping -c 2 -W 2 -s 1372 -M do "$target" >/dev/null || fail "large ping $target"
+  wait "$sniff"
+  echo "sniffer on vethA: $(cat "$WORK/sniff.out") (expected: pattern $expect)"
+  grep -q "pattern $expect" "$WORK/sniff.out" || fail "unexpected sniffer result"
+}
+
+A_PRIV=$(key); A_PUB=$(pub "$A_PRIV")
+B_PRIV=$(key); B_PUB=$(pub "$B_PRIV")
+C_PRIV=$(key); C_PUB=$(pub "$C_PRIV")
+
+server_conf() { # <extra peer sections...>
+  cat <<EOF
 [Interface]
 PrivateKey = $B_PRIV
-Address = 10.99.0.2/24
+Address = 10.99.0.1/24
 ListenPort = 51820
 Name = tunB
 
 [Peer]
 PublicKey = $A_PUB
-AllowedIPs = 10.99.0.1/32
+AllowedIPs = 10.99.0.2/32
 EOF
-    cat >"$WORK/client.conf" <<EOF
+  for extra in "$@"; do printf '\n%s\n' "$extra"; done
+}
+
+client_conf() { # <priv> <address> <name> <allowed-ips> <endpoint>
+  cat <<EOF
 [Interface]
-PrivateKey = $A_PRIV
-Address = 10.99.0.1/24
-Name = tunA
+PrivateKey = $1
+Address = $2
+Name = $3
 
 [Peer]
 PublicKey = $B_PUB
-AllowedIPs = 10.99.0.2/32
-Endpoint = 192.168.77.2:51820
+AllowedIPs = $4
+Endpoint = $5
 PersistentKeepalive = 25
 EOF
-    inB "$VPNIT" -v up "$WORK/server.conf" >"$WORK/b.log" 2>&1 &
-    PIDS+=($!)
-    "$VPNIT" -v up "$WORK/client.conf" >"$WORK/a.log" 2>&1 &
-    PIDS+=($!)
-    EXPECT=absent
+}
+
+echo "=================== mode: $MODE"
+case "$MODE" in
+  # -------------------------------------------------------------------------------------------- plain
+  plain)
+    run b inB plain tunB 10.99.0.1/24 51820 192.168.77.1:51820
+    run a "" plain tunA 10.99.0.2/24 51820 192.168.77.2:51820
+    wait_for_iface "" tunA; wait_for_iface inB tunB
+    ping_sniffed "" 10.99.0.1 FOUND
     ;;
+
+  # -------------------------------------------------------------------------------------------- encrypted
+  encrypted)
+    server_conf >"$WORK/b.conf"
+    client_conf "$A_PRIV" 10.99.0.2/24 tunA 10.99.0.1/32 192.168.77.2:51820 >"$WORK/a.conf"
+    run b inB up "$WORK/b.conf"
+    run a "" up "$WORK/a.conf"
+    wait_for_iface "" tunA; wait_for_iface inB tunB
+    ping_sniffed "" 10.99.0.1 absent
+    ;;
+
+  # -------------------------------------------------------------------------------------------- multi
+  multi)
+    server_conf "[Peer]
+PublicKey = $C_PUB
+AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
+    # Clients route the whole VPN subnet to the server, so they can reach each other through it.
+    client_conf "$A_PRIV" 10.99.0.2/24 tunA 10.99.0.0/24 192.168.77.2:51820 >"$WORK/a.conf"
+    client_conf "$C_PRIV" 10.99.0.3/24 tunC 10.99.0.0/24 192.168.88.1:51820 >"$WORK/c.conf"
+    run b inB up "$WORK/b.conf"
+    run a "" up "$WORK/a.conf"
+    run c inC up "$WORK/c.conf"
+    wait_for_iface "" tunA; wait_for_iface inB tunB; wait_for_iface inC tunC
+
+    echo "== A -> server";       ping -c 2 -W 2 10.99.0.1 >/dev/null || fail "A -> B"
+    echo "== C -> server";       inC ping -c 2 -W 2 10.99.0.1 >/dev/null || fail "C -> B"
+    echo "== A -> C via server"; ping_sniffed "" 10.99.0.3 absent
+
+    echo "== vpnit status on the server"
+    VPNIT_RUN_DIR="$WORK/run-b" inB "$VPNIT" status tunB | tee "$WORK/status.out"
+    [[ $(grep -c 'latest handshake: [0-9]' "$WORK/status.out") == 2 ]] || fail "expected 2 peers with handshakes"
+    ;;
+
+  # -------------------------------------------------------------------------------------------- full
+  full)
+    server_conf >"$WORK/b.conf"
+    client_conf "$A_PRIV" 10.99.0.2/24 tunA 0.0.0.0/0 192.168.77.2:51820 >"$WORK/a.conf"
+    # C ("the internet") routes replies for the VPN subnet back to B. On EC2, NAT on B does this job instead.
+    inC ip route add 10.99.0.0/24 via 192.168.88.1
+
+    echo "== before: A has no route to the internet host"
+    if ping -c 1 -W 1 192.168.88.2 >/dev/null 2>&1; then fail "A reached C without the VPN?"; fi
+
+    run b inB up "$WORK/b.conf"
+    run a "" up "$WORK/a.conf"
+    A_PID=$LAST_PID
+    wait_for_iface "" tunA; wait_for_iface inB tunB
+    sleep 0.5
+
+    echo "== policy rules on A"; ip rule | tee "$WORK/rules.out"
+    grep -q 'ipproto udp sport' "$WORK/rules.out" || fail "missing own-UDP exception rule"
+    echo "== routing decisions on A"
+    ip route get 192.168.88.2 | tee /dev/stderr | grep -q 'dev tunA' || fail "internet traffic should use tunA"
+    ip route get 192.168.77.2 | tee /dev/stderr | grep -q 'dev vethA' || fail "LAN (server's address) should stay on vethA"
+
+    echo "== A -> internet host through the tunnel"
+    ping_sniffed "" 192.168.88.2 absent
+
+    echo "== stopping A: rules must be removed"
+    kill -TERM "$A_PID"; wait "$A_PID" 2>/dev/null || true
+    if ip rule | grep -q 'lookup 51820\|sport'; then ip rule; fail "rules left behind"; fi
+    ip rule
+    ;;
+
   *) echo "unknown mode: $MODE"; exit 2 ;;
 esac
 
-wait_for_iface "" tunA
-wait_for_iface inB tunB
-
-echo "== ping 10.99.0.2 through the tunnel ($MODE), sniffing vethA for the ping payload"
-python3 "$ROOT/scripts/sniff.py" vethA 4 "$PATTERN" >"$WORK/sniff.out" &
-SNIFF=$!
-sleep 0.3
-ok=1
-ping -c 3 -W 2 -p "$PATTERN" 10.99.0.2 || ok=0
-# A larger ping exercises near-MTU packets (1372 + 28 = 1400 bytes inside a 1420-MTU tunnel).
-ping -c 2 -W 2 -s 1372 -M do 10.99.0.2 >/dev/null || { echo "large ping failed"; ok=0; }
-wait "$SNIFF"
-SNIFFED=$(cat "$WORK/sniff.out")
-echo "sniffer on vethA: $SNIFFED (expected: pattern $EXPECT)"
-[[ "$SNIFFED" == *"pattern $EXPECT"* ]] || ok=0
-
-if [[ $ok == 1 ]]; then
-  echo "PASS"
-else
-  echo "FAIL"; echo "--- A log"; cat "$WORK/a.log"; echo "--- B log"; cat "$WORK/b.log"; exit 1
-fi
-if [[ "$MODE" == encrypted ]]; then echo "--- client log"; cat "$WORK/a.log"; fi
+echo "PASS ($MODE)"

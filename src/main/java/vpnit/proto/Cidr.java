@@ -60,6 +60,15 @@ public final class Cidr {
         return contains(addr, 0, addr.length);
     }
 
+    /** Is every address in {@code other} also in this prefix? (10.0.0.0/24 covers 10.0.0.8/29.) */
+    public boolean covers(Cidr other) {
+        return other.address.length == address.length && other.prefix >= prefix && contains(other.address);
+    }
+
+    public boolean isIpv6() {
+        return address.length == 16;
+    }
+
     @Override
     public boolean equals(Object o) {
         return o instanceof Cidr c && c.prefix == prefix && Arrays.equals(c.address, address);

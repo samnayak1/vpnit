@@ -4,10 +4,13 @@ import vpnit.crypto.Keys;
 import vpnit.engine.Clock;
 import vpnit.engine.Device;
 import vpnit.engine.PlainTunnel;
+import vpnit.proto.Cidr;
 import vpnit.sys.NetConfig;
+import vpnit.sys.Routing;
 import vpnit.sys.TunDevice;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.nio.channels.DatagramChannel;
@@ -37,6 +40,7 @@ public final class Main {
                 }
                 up(Path.of(args.getFirst()));
             }
+            case "status" -> status(args);
             case "plain" -> plain(args);
             default -> {
                 usage();
@@ -51,6 +55,7 @@ public final class Main {
                   vpnit genkey                 print a new private key
                   vpnit pubkey < private.key   print the public key for a private key read from stdin
                   vpnit up <config-file>       create the interface and run the VPN (needs CAP_NET_ADMIN)
+                  vpnit status [ifname]        show peers, handshakes and traffic of running interfaces
                   vpnit plain <ifname> <address/prefix> <listenPort> <peerHost:peerPort>
                                                UNENCRYPTED tunnel, for debugging only
 
@@ -70,19 +75,74 @@ public final class Main {
         Config.Interface ifc = cfg.iface();
 
         TunDevice tun = TunDevice.open(ifc.name());
-        for (String addr : ifc.addresses()) NetConfig.addAddress(tun.name(), addr);
-        NetConfig.setMtuAndUp(tun.name(), ifc.mtu());
+        Routing routing = null;
+        ControlSocket control = null;
+        Device device = null;
+        try {
+            for (String addr : ifc.addresses()) NetConfig.addAddress(tun.name(), addr);
+            NetConfig.setMtuAndUp(tun.name(), ifc.mtu());
+            NetConfig.disableRedirects(tun.name());
 
-        DatagramChannel udp = DatagramChannel.open().bind(new InetSocketAddress(ifc.listenPort()));
-        int port = ((InetSocketAddress) udp.getLocalAddress()).getPort();
+            DatagramChannel udp = DatagramChannel.open().bind(new InetSocketAddress(ifc.listenPort()));
+            int port = ((InetSocketAddress) udp.getLocalAddress()).getPort();
 
-        Device device = new Device(ifc.privateKey(), cfg.peers(), tun, udp, Clock.SYSTEM);
-        Runtime.getRuntime().addShutdownHook(new Thread(device::close, "shutdown"));
+            device = new Device(ifc.privateKey(), cfg.peers(), tun, udp, Clock.SYSTEM);
+            Log.info("%s up: address %s, mtu %d, UDP port %d", tun.name(), String.join(",", ifc.addresses()), ifc.mtu(), port);
+            Log.info("public key %s, %d peer(s)", Keys.encode(Keys.publicKey(ifc.privateKey())), cfg.peers().size());
 
-        Log.info("%s up: address %s, mtu %d, UDP port %d", tun.name(), String.join(",", ifc.addresses()), ifc.mtu(), port);
-        Log.info("public key %s, %d peer(s)", Keys.encode(Keys.publicKey(ifc.privateKey())), cfg.peers().size());
+            // Routes need the actual UDP port (for the full-tunnel exception rule), so they come after bind().
+            List<Cidr> allowed = cfg.peers().stream().flatMap(p -> p.allowedIps().stream()).toList();
+            routing = new Routing(tun.name(), ifc.addresses(), allowed, port);
+            routing.apply();
+
+            Device d = device;
+            try {
+                control = ControlSocket.start(tun.name(), d::status);
+            } catch (IOException e) {
+                Log.warn("control socket disabled (%s); `vpnit status` won't work. Set VPNIT_RUN_DIR to change its directory.",
+                        e.getMessage());
+            }
+        } catch (Exception e) {
+            cleanup(control, device, routing, tun);
+            throw e;
+        }
+
+        final ControlSocket c = control;
+        final Device d = device;
+        final Routing r = routing;
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> cleanup(c, d, r, tun), "shutdown"));
         device.start();
         device.awaitStop();
+    }
+
+    private static void cleanup(ControlSocket control, Device device, Routing routing, TunDevice tun) {
+        if (control != null) control.close();
+        if (device != null) device.close();
+        if (routing != null) routing.close();
+        try {
+            tun.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void status(List<String> args) throws Exception {
+        List<Path> sockets = args.isEmpty()
+                ? ControlSocket.listSockets()
+                : List.of(ControlSocket.socketPath(args.getFirst()));
+        if (sockets.isEmpty()) {
+            System.err.println("no running vpnit interfaces found in " + ControlSocket.runDir());
+            System.exit(1);
+        }
+        boolean first = true;
+        for (Path s : sockets) {
+            if (!first) System.out.println();
+            first = false;
+            try {
+                System.out.print(ControlSocket.query(s, "status"));
+            } catch (IOException e) {
+                System.err.println(s + ": cannot connect (" + e.getMessage() + "); is it running, and are you root?");
+            }
+        }
     }
 
     /** M1: the original TunTunnel, now with automatic interface configuration. */
