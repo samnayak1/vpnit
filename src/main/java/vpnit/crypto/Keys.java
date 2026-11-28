@@ -6,7 +6,7 @@ import com.southernstorm.noise.protocol.Noise;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 
-/** Curve25519 (X25519) static keys, Base64-encoded like WireGuard's. */
+/** Curve25519 (X25519) static keys similar to how it is in wireguard */
 public final class Keys {
     private Keys() {}
 
@@ -24,6 +24,7 @@ public final class Keys {
         }
     }
 
+    //from private key, compute the public key.
     public static byte[] publicKey(byte[] privateKey) {
         checkLength(privateKey);
         DHState dh = newDH();
@@ -61,6 +62,7 @@ public final class Keys {
         if (k.length != KEY_LEN) throw new IllegalArgumentException("key must be 32 bytes, got " + k.length);
     }
 
+    //from the function description, this "creates a Diffie-Hellman object from its Noise protocol name."
     private static DHState newDH() {
         try {
             return Noise.createDH("25519");

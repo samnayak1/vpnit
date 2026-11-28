@@ -2,15 +2,7 @@ package vpnit.proto;
 
 /**
  * Sliding-window replay protection (RFC 6479 style, as in WireGuard).
- *
- * <p>UDP may drop and reorder packets, so we can't just require "counter == last + 1". Instead we remember which of
- * the last ~2000 counters we've seen in a ring of bits. A counter is accepted once if it is newer than anything
- * seen, or inside the window and not yet seen. Anything older than the window is rejected.
- *
- * <p>Usage: {@link #canAccept} before decrypting (cheap early drop), {@link #accept} only after the packet
- * authenticated, so forged packets can't move the window.
- *
- * <p>Not thread-safe; the owning {@link Session} synchronises.
+
  */
 public final class ReplayWindow {
     private static final int RING_BITS = 2048;
@@ -19,10 +11,14 @@ public final class ReplayWindow {
     public static final int WINDOW = RING_BITS - Long.SIZE;
 
     private final long[] ring = new long[WORDS];
+
+    //The highest counter ever seen.
     private long highest = 0;
 
     public boolean canAccept(long counter) {
         if (counter < 0 || counter >= Session.REJECT_AFTER_MESSAGES) return false;
+
+        //Which counters near that highest value have already been received.
         if (counter > highest) return true;
         if (highest - counter >= WINDOW) return false;
         return (ring[wordIndex(counter)] & bit(counter)) == 0;

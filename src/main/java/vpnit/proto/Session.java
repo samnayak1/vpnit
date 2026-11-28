@@ -6,19 +6,7 @@ import vpnit.crypto.NoiseHandshake;
 import javax.crypto.BadPaddingException;
 import javax.crypto.ShortBufferException;
 
-/**
- * One set of transport keys from one completed handshake, plus counters and the replay window.
- *
- * <p>Each DATA message is ChaCha20-Poly1305 with:
- * <ul>
- *   <li>nonce = the explicit 64-bit counter in the header (never reused: we stop at {@link #REJECT_AFTER_MESSAGES})</li>
- *   <li>associated data = the 16-byte header, so the index and counter can't be altered without detection</li>
- * </ul>
- * Noise's own transport mode uses an implicit counter that assumes in-order, lossless delivery. Over UDP we send the
- * counter explicitly and set it with {@link CipherState#setNonce} per packet, just like WireGuard.
- *
- * <p>Threading: sending and receiving use separate locks so the TUN thread and the UDP thread don't contend.
- */
+
 public final class Session {
     /** Start a new handshake well before counters could run out. */
     public static final long REKEY_AFTER_MESSAGES = 1L << 60;
@@ -63,11 +51,7 @@ public final class Session {
         }
     }
 
-    /**
-     * Encrypts an IP packet (or nothing, for a keepalive) into a complete DATA message in {@code out}.
-     *
-     * @return the message length, or -1 if this session must not send any more
-     */
+  //encrypt a packet for sending. Returns -1 if the session is destroyed or the counter has run out.
     public int seal(byte[] plain, int offset, int length, byte[] out) {
         synchronized (sendLock) {
             if (destroyed || nextCounter >= REJECT_AFTER_MESSAGES) return -1;

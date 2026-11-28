@@ -5,7 +5,7 @@ final class IpPacket {
     private IpPacket() {}
 
     static int version(byte[] p) {
-        return (p[0] & 0xff) >>> 4;
+        return (p[0] & 0xff) >>> 4;   // Reading 4-bit header fields the IP version in an IPv4 packet header, where the first byte contains both the 4-bit version and 4-bit header length).
     }
 
     /**
@@ -14,14 +14,22 @@ final class IpPacket {
      */
     static int length(byte[] p, int available) {
         if (available < 1) return -1;
-        switch (version(p)) {
-            case 4 -> {
+        switch (version(p)) {  
+            case 4 -> {  //4 (for IPv4)
+
+                /*
+                  7 6 5 4  3 2 1 0
+                +-------+-------+
+                 |Version|  IHL  |
+                 +-------+-------+  
+                
+                */
                 if (available < 20) return -1;
-                int ihl = (p[0] & 0x0f) * 4;
+                int ihl = (p[0] & 0x0f) * 4;  //The IPv4 specification stores IHL in 32-bit words, not bytes. ihl = ihlField * 4; if ihl 0101 = 5 then IPv4 header length = 20 bytes
                 int total = u16(p, 2);
                 return ihl >= 20 && total >= ihl && total <= available ? total : -1;
             }
-            case 6 -> {
+            case 6 -> {  //6 (for IPv6)
                 if (available < 40) return -1;
                 int total = 40 + u16(p, 4);
                 return total <= available ? total : -1;

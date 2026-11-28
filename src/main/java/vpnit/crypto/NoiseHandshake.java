@@ -12,39 +12,55 @@ import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
 
 /**
- * The Noise IK handshake (the pattern WireGuard uses), via noise-java.
- *
- * <pre>
- *   IK:
- *     &lt;- s                  (pre-message: the initiator already knows the responder's static key)
- *     ...
- *     -&gt; e, es, s, ss        message 1 (init):     ephemeral key, initiator's static key (encrypted), payload
- *     &lt;- e, ee, se          message 2 (response): ephemeral key, payload
- * </pre>
- *
- * After message 2 both sides "split" into two transport keys: one per direction. The four DH operations
- * (es, ss, ee, se) give mutual authentication and forward secrecy (ee: ephemeral-ephemeral).
- *
- * <p>Message 1 carries an 8-byte timestamp. The responder rejects any init whose timestamp is not newer than the
- * last one it accepted from that peer, so a recorded init can't be replayed to reset the session.
- */
+
+
+Noise Protocol IK handshake for a VPN-like application. Its purpose is to:
+
+a. Mutually authenticate peers using Curve25519 keys.
+b. Establish shared session keys.
+c. Produce encrypted transport ciphers for sending and receiving traffic afterward.
+
+Initiator knows the responder's static public key ahead of time. That is what IK is
+
+step 1: intialtor writeInit()
+
+
+step 2: responder readInit() and writeResponse()
+
+step 3: initiator readResponse() then split()
+
+
+
+*/
 public final class NoiseHandshake {
     private NoiseHandshake() {}
 
     public static final String PROTOCOL = "Noise_IK_25519_ChaChaPoly_SHA256";
-    /** Mixed into the handshake hash: a different prologue means a failed handshake, so versions can't mix. */
+    /** 
+
+Both sides must use the same value for prologue
+
+protocol identifier and version string.
+ */
     private static final byte[] PROLOGUE = "vpnit/1".getBytes(StandardCharsets.US_ASCII);
 
+    //A Curve25519 public key is always 32 bytes, 
     private static final int DH_LEN = 32;
+    //and ChaCha20-Poly1305 produces a 16-byte tag.
     private static final int TAG_LEN = 16;
+
+    //because a Java long is 8 bytes, we can use that to send a timestamp in the init payload
     public static final int INIT_PAYLOAD_LEN = 8;
-    /** e (32) + encrypted s (32 + tag) + encrypted payload (8 + tag) = 104 */
+
     public static final int INIT_LEN = DH_LEN + (DH_LEN + TAG_LEN) + (INIT_PAYLOAD_LEN + TAG_LEN);
-    /** e (32) + encrypted empty payload (tag) = 48 */
+
     public static final int RESPONSE_LEN = DH_LEN + TAG_LEN;
 
-    /** Per-direction transport ciphers produced by a completed handshake. */
+
     public record Transport(CipherState send, CipherState receive) {}
+
+
+
 
     private static HandshakeState newState(int role, byte[] localPrivateKey) {
         HandshakeState hs;
@@ -58,13 +74,25 @@ public final class NoiseHandshake {
         return hs;
     }
 
-    private static Transport split(HandshakeState hs) throws GeneralSecurityException {
+
+    //what is split that you ask...
+
+    //Once the handshake is complete- convert the handshake state into transport-state cipher keys. 
+
+    /*
+    send key  CipherState send;
+   receive key CipherState receive;
+  
+
+    
+    */
+ private static Transport split(HandshakeState hs) throws GeneralSecurityException {
         if (hs.getAction() != HandshakeState.SPLIT) throw new GeneralSecurityException("handshake not complete");
         CipherStatePair pair = hs.split(); // noise-java already swaps the pair for the responder
         return new Transport(pair.getSender(), pair.getReceiver());
     }
 
-    /** Initiator side: writes message 1, then consumes message 2. */
+ 
     public static final class Initiator implements AutoCloseable {
         private final HandshakeState hs;
 
@@ -74,8 +102,9 @@ public final class NoiseHandshake {
             hs.start();
         }
 
-        /** Writes the {@link #INIT_LEN}-byte Noise message 1 into {@code out} at {@code offset}. */
+ 
         public void writeInit(long timestamp, byte[] out, int offset) {
+            //init puts a timestamp
             byte[] payload = ByteBuffer.allocate(INIT_PAYLOAD_LEN).putLong(timestamp).array();
             try {
                 int n = hs.writeMessage(out, offset, payload, 0, payload.length);
@@ -85,7 +114,7 @@ public final class NoiseHandshake {
             }
         }
 
-        /** Consumes Noise message 2. Throws if it doesn't authenticate (wrong key, tampered, wrong state). */
+     
         public Transport readResponse(byte[] msg, int offset, int length) throws GeneralSecurityException {
             if (length != RESPONSE_LEN) throw new GeneralSecurityException("bad response length " + length);
             if (hs.getAction() != HandshakeState.READ_MESSAGE) throw new GeneralSecurityException("not expecting a response");
@@ -118,10 +147,7 @@ public final class NoiseHandshake {
             hs.getRemotePublicKey().getPublicKey(remoteStatic, 0);
         }
 
-        /**
-         * Consumes Noise message 1. On success the initiator has proven it holds the private key for
-         * {@link #remoteStatic()}; the caller must still check that key is a configured peer.
-         */
+
         public static Responder readInit(byte[] localPrivateKey, byte[] msg, int offset, int length)
                 throws GeneralSecurityException {
             if (length != INIT_LEN) throw new GeneralSecurityException("bad init length " + length);
@@ -152,7 +178,7 @@ public final class NoiseHandshake {
             return timestamp;
         }
 
-        /** Writes the {@link #RESPONSE_LEN}-byte Noise message 2 and returns the session's transport ciphers. */
+    
         public Transport writeResponse(byte[] out, int offset) throws GeneralSecurityException {
             try {
                 int n = hs.writeMessage(out, offset, new byte[0], 0, 0);

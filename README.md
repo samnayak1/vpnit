@@ -7,7 +7,7 @@ A small userspace VPN in Java, built to learn how VPNs work.
 - **ChaCha20-Poly1305** per packet, with an explicit counter nonce and a sliding replay window
 - WireGuard-style **cryptokey routing**, session rotation, keepalives and endpoint roaming
 
-It is **not** WireGuard-compatible and has not been audited. Don't rely on it for real security.
+
 
 ## Build
 

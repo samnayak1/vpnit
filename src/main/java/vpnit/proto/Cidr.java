@@ -46,7 +46,7 @@ public final class Cidr {
     /** Does the address at {@code buf[offset..offset+length)} fall inside this prefix? */
     public boolean contains(byte[] buf, int offset, int length) {
         if (length != address.length) return false;
-        int fullBytes = prefix / 8;
+        int fullBytes = prefix / 8;  //keep matching full bytes.
         for (int i = 0; i < fullBytes; i++) {
             if (buf[offset + i] != address[i]) return false;
         }
@@ -55,6 +55,7 @@ public final class Cidr {
         int mask = (0xff << (8 - rem)) & 0xff;
         return (buf[offset + fullBytes] & mask) == (address[fullBytes] & mask);
     }
+    
 
     public boolean contains(byte[] addr) {
         return contains(addr, 0, addr.length);

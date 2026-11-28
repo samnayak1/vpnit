@@ -23,26 +23,21 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/**
- * The VPN engine: moves packets between a {@link PacketDevice} (TUN) and a UDP socket, encrypting with per-peer
- * sessions, and runs the handshake and timer state machine.
- *
- * <pre>
- *  tun-reader thread:  TUN ──read──► Router(dst IP) ──► Peer ──► Session.seal ──► UDP send
- *  udp-reader thread:  UDP receive ──► type? ── INIT ──► respond, create "next" session
- *                                           ├── RESPONSE ─► create "current" session, flush queue
- *                                           └── DATA ──► index lookup ──► Session.open ──► check src IP ──► TUN write
- *  timers thread:      every 250 ms: retry/rekey handshakes, expire sessions, send keepalives
- * </pre>
+
+/*
+
+local os -> TUN interface ->  onTunPacket() ->  encrypt/session -> outgoing UDP packet ->  onUdpPacket() ->  decrypt/session -> TUN interface -> local os
+ 
  */
+
 public final class Device implements AutoCloseable {
-    // Timer constants, taken from the WireGuard whitepaper (section 6).
+    //copying constansts from wireguard
     static final long REKEY_AFTER_TIME = TimeUnit.SECONDS.toNanos(120);
     static final long REJECT_AFTER_TIME = TimeUnit.SECONDS.toNanos(180);
     static final long REKEY_TIMEOUT = TimeUnit.SECONDS.toNanos(5);
     static final long REKEY_ATTEMPT_TIME = TimeUnit.SECONDS.toNanos(90);
     static final long KEEPALIVE_TIMEOUT = TimeUnit.SECONDS.toNanos(10);
-    /** Ignore handshake inits from one peer arriving faster than this (cheap flood protection). */
+
     static final long INIT_MIN_INTERVAL = TimeUnit.MILLISECONDS.toNanos(20);
     static final int MAX_QUEUED_PACKETS = 128;
     private static final long TICK_MILLIS = 250;
@@ -87,7 +82,12 @@ public final class Device implements AutoCloseable {
         start(true);
     }
 
-    /** @param withTimers false in tests, which call {@link #tick()} themselves with a fake clock */
+    /** Starts 3 platform threads (which are 1 to 1 system threads)
+     * 
+     * one for reading from TUN interface and sending to UDP
+     * one for reading from UDP and sending to TUN interface
+     * one for timers (handshake retries, keepalives, rekeying)
+     */
     void start(boolean withTimers) {
         running = true;
         Thread.ofPlatform().name("tun-reader").daemon(true).start(this::tunLoop);
@@ -95,7 +95,9 @@ public final class Device implements AutoCloseable {
         if (withTimers) Thread.ofPlatform().name("timers").daemon(true).start(this::timerLoop);
         // Peers with PersistentKeepalive connect immediately instead of waiting for traffic.
         for (Peer p : peers) {
-            if (p.persistentKeepaliveSeconds() > 0 && p.endpoint != null) initiateHandshake(p);
+            if (p.persistentKeepaliveSeconds() > 0 && p.endpoint != null) {
+                 initiateHandshake(p);
+            }
         }
     }
 
@@ -103,15 +105,13 @@ public final class Device implements AutoCloseable {
         stopped.await();
     }
 
-    // =====================================================================================================
-    // Loops
-    // =====================================================================================================
+
 
     private void tunLoop() {
         byte[] buf = new byte[MAX_PACKET];
         try {
             while (running) {
-                int n = tun.read(buf);
+                int n = tun.read(buf); //copies tun into dst
                 try {
                     onTunPacket(buf, n);
                 } catch (RuntimeException e) {
@@ -161,9 +161,9 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    // =====================================================================================================
+
     // Outgoing: TUN -> UDP
-    // =====================================================================================================
+  
 
     void onTunPacket(byte[] buf, int n) {
         int len = IpPacket.length(buf, n);
@@ -185,12 +185,12 @@ public final class Device implements AutoCloseable {
         synchronized (peer) {
             s = usableSendSession(peer, now);
             if (s == null) {
-                if (peer.queue.size() >= MAX_QUEUED_PACKETS) peer.queue.removeFirst();
+                if (peer.queue.size() >= MAX_QUEUED_PACKETS) {
+                    peer.queue.removeFirst();
+                }
                 byte[] copy = new byte[len];
                 System.arraycopy(buf, off, copy, 0, len);
-                peer.queue.addLast(copy);
-                // As responder with an unconfirmed "next" session, the initiator's first data packet is imminent;
-                // starting our own handshake now would just collide with theirs.
+                peer.queue.addLast(copy); //queue just incase the old keys expired
                 initiate = peer.next == null;
             } else if (s.isInitiator()
                     && (now - s.createdNanos() >= REKEY_AFTER_TIME || s.messagesSent() >= Session.REKEY_AFTER_MESSAGES)) {
@@ -234,22 +234,26 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    // =====================================================================================================
-    // Handshake
-    // =====================================================================================================
+  
 
     /** Starts (or retries) a handshake, at most once per REKEY_TIMEOUT. Needs a known endpoint. */
     void initiateHandshake(Peer peer) {
+
+        //ep will hold the peer's UDP endpoint:
         InetSocketAddress ep;
         byte[] msg = new byte[Messages.INIT_LEN];
+
+        //lock the peer to avoid races between tun, udp and timers threads
         synchronized (peer) {
             ep = peer.endpoint;
-            if (ep == null) return; // e.g. a server that hasn't heard from this client yet
+            if (ep == null) return; //a server that hasn't heard from this client yet
             long now = clock.nanos();
             Peer.Pending old = peer.pending;
+
+            //avoid sending too often
             if (old != null && now - old.sentNanos() < REKEY_TIMEOUT) return;
             long firstAttempt = old != null ? old.firstAttemptNanos() : now;
-            if (old != null) {
+            if (old != null) { //destroy previous attempt
                 indexes.remove(old.localIndex());
                 old.handshake().close();
             }
@@ -258,6 +262,7 @@ public final class Device implements AutoCloseable {
             Messages.writeInitHeader(msg, index);
             hs.writeInit(clock.wallNanos(), msg, Messages.INIT_NOISE_OFFSET);
             peer.pending = new Peer.Pending(hs, index, now, firstAttempt);
+           // We've sent a handshake initiation, but the handshake isn't finished yet.
         }
         Log.debug("%s: sending handshake init to %s", peer, ep);
         sendRaw(peer, msg, ep);
@@ -267,7 +272,12 @@ public final class Device implements AutoCloseable {
         if (len != Messages.INIT_LEN) return;
         NoiseHandshake.Responder r;
         try {
-            r = NoiseHandshake.Responder.readInit(privateKey, buf, Messages.INIT_NOISE_OFFSET, NoiseHandshake.INIT_LEN);
+            r = NoiseHandshake.Responder.readInit(
+                 privateKey,
+                 buf,
+                 Messages.INIT_NOISE_OFFSET,
+                 NoiseHandshake.INIT_LEN
+                );
         } catch (GeneralSecurityException e) {
             Log.debug("dropping invalid handshake init from %s: %s", from, e.getMessage());
             return;
@@ -312,10 +322,14 @@ public final class Device implements AutoCloseable {
         }
     }
 
+    //receives the response and turns a pending handshake into an active VPN session.
     private void handleResponse(byte[] buf, int len, InetSocketAddress from) {
-        if (len != Messages.RESPONSE_LEN) return;
+        if (len != Messages.RESPONSE_LEN) {
+               return;
+            }
         int ourIndex = Messages.responseReceiver(buf);
         IndexEntry entry = indexes.get(ourIndex);
+        //Ensure it's still pending
         if (entry == null || entry.session() != null) return;
         Peer peer = entry.peer();
         long now = clock.nanos();
@@ -323,10 +337,18 @@ public final class Device implements AutoCloseable {
         List<byte[]> queued;
         synchronized (peer) {
             Peer.Pending pending = peer.pending;
-            if (pending == null || pending.localIndex() != ourIndex) return;
+            if (pending == null || pending.localIndex() != ourIndex) { 
+                return;
+             }
             NoiseHandshake.Transport t;
             try {
-                t = pending.handshake().readResponse(buf, Messages.RESPONSE_NOISE_OFFSET, NoiseHandshake.RESPONSE_LEN);
+
+                //Complete the Noise handshake
+                t = pending
+                .handshake()
+                .readResponse(buf,
+                     Messages.RESPONSE_NOISE_OFFSET, 
+                     NoiseHandshake.RESPONSE_LEN);
             } catch (GeneralSecurityException e) {
                 Log.debug("%s: invalid handshake response from %s: %s", peer, from, e.getMessage());
                 return; // the retry timer will send a fresh init
@@ -352,9 +374,9 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    // =====================================================================================================
+ 
     // Incoming: UDP -> TUN
-    // =====================================================================================================
+ 
 
     void onUdpPacket(byte[] buf, int len, InetSocketAddress from, byte[] plain) throws IOException {
         switch (Messages.type(buf, len)) {
@@ -366,13 +388,19 @@ public final class Device implements AutoCloseable {
     }
 
     private void handleData(byte[] buf, int len, InetSocketAddress from, byte[] plain) throws IOException {
-        if (len < Messages.DATA_OVERHEAD) return;
+        if (len < Messages.DATA_OVERHEAD) {
+            return;
+        }
         IndexEntry entry = indexes.get(Messages.dataReceiver(buf));
-        if (entry == null || entry.session() == null) return;
+        if (entry == null || entry.session() == null) {
+            return;
+        }
         Session s = entry.session();
         Peer peer = entry.peer();
         long now = clock.nanos();
-        if (now - s.createdNanos() >= REJECT_AFTER_TIME) return;
+        if (now - s.createdNanos() >= REJECT_AFTER_TIME){
+              return;
+            }
 
         int n = s.open(buf, len, plain);
         if (n < 0) return; // forged, corrupted, or replayed: drop silently
@@ -417,10 +445,6 @@ public final class Device implements AutoCloseable {
         tun.write(plain, 0, ipLen);
     }
 
-    // =====================================================================================================
-    // Timers
-    // =====================================================================================================
-
     /** Called every 250 ms. */
     void tick() {
         long now = clock.nanos();
@@ -428,7 +452,7 @@ public final class Device implements AutoCloseable {
             boolean initiate = false;
             boolean keepalive = false;
             synchronized (peer) {
-                // 1. Expire old sessions: keys older than REJECT_AFTER_TIME are never used again.
+                // Expire old sessions: keys older than REJECT_AFTER_TIME are never used again.
                 if (peer.current != null && now - peer.current.createdNanos() >= REJECT_AFTER_TIME) {
                     discard(peer.current);
                     peer.current = null;
@@ -442,7 +466,7 @@ public final class Device implements AutoCloseable {
                     peer.next = null;
                 }
 
-                // 2. Handshake retries / give up / time-based rekey.
+                // Rekeying means creating a new set of encryption keys while a connection is already established.
                 Peer.Pending pending = peer.pending;
                 if (pending != null) {
                     if (now - pending.firstAttemptNanos() >= REKEY_ATTEMPT_TIME) {
@@ -478,9 +502,8 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    // =====================================================================================================
-    // Helpers
-    // =====================================================================================================
+   
+//--------------------------------helpers below
 
     /** Picks an unused random index and reserves it as a pending-handshake entry. */
     private int allocateIndex(Peer peer) {
@@ -517,9 +540,7 @@ public final class Device implements AutoCloseable {
         return peersByKey.get(Keys.encode(publicKey));
     }
 
-    // =====================================================================================================
-    // Status (what `vpnit status` prints, modelled on `wg show`)
-    // =====================================================================================================
+   
 
     public String status() {
         long now = clock.nanos();

@@ -38,6 +38,15 @@ final class Peer {
     volatile InetSocketAddress endpoint;
 
     // ---- guarded by this
+
+    /*
+   peer.current  = session we actively use
+peer.previous = old session kept temporarily
+peer.next     = new session waiting for confirmation 
+
+Receive Init -> Create Session -> peer.next -> Send Response -> Wait for encrypted packet -> Promote to peer.current
+    
+    */
     Session current;
     Session previous;
     Session next;
