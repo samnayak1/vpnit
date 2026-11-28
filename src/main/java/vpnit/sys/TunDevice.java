@@ -4,8 +4,11 @@ import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
 /**
@@ -25,6 +28,14 @@ public final class TunDevice implements PacketDevice {
     /** sizeof(struct ifreq) on 64-bit Linux: 16-byte name + 24-byte union. */
     private static final int IFREQ_SIZE = 40;
 
+    // <poll.h>
+    private static final short POLLIN = 0x001;
+    private static final short POLLERR = 0x008;
+    private static final short POLLHUP = 0x010;
+    private static final short POLLNVAL = 0x020;
+    /** How often a blocked reader re-checks whether the device was closed. */
+    private static final int POLL_MILLIS = 250;
+
     /** Largest possible IP packet. Without GSO offloads, a TUN read never exceeds the interface MTU anyway. */
     public static final int MAX_PACKET = 65535;
 
@@ -34,6 +45,10 @@ public final class TunDevice implements PacketDevice {
     // another thread is blocked inside read() on a segment from it, so auto is the simplest correct choice.
     private final MemorySegment readBuf = Arena.ofAuto().allocate(MAX_PACKET);
     private final MemorySegment writeBuf = Arena.ofAuto().allocate(MAX_PACKET);
+    /** struct pollfd { int fd; short events; short revents; } */
+    private final MemorySegment pollfd = Arena.ofAuto().allocate(8, 4);
+    /** Held while a reader is inside read(); close() waits for it so the fd is never closed under a reader. */
+    private final ReentrantLock readLock = new ReentrantLock();
     private volatile boolean closed;
 
     private TunDevice(int fd, String name) {
@@ -74,16 +89,36 @@ public final class TunDevice implements PacketDevice {
         }
     }
 
+    /**
+     * Waits for a packet with poll() in short slices instead of blocking in read(): on Linux, closing a file
+     * descriptor does not wake another thread blocked in read() on it, so a plain blocking read would keep the
+     * interface alive after close() and a later reconnect would fail with "device busy".
+     */
     @Override
     public int read(byte[] dst) throws IOException {
-        long n = LibC.read(fd, readBuf, Math.min(readBuf.byteSize(), dst.length));
-        if (n == 0) throw new IOException("TUN device closed");
-        MemorySegment.copy(readBuf, JAVA_BYTE, 0, dst, 0, (int) n);
-        return (int) n;
+        readLock.lock();
+        try {
+            pollfd.set(JAVA_INT, 0, fd);
+            pollfd.set(JAVA_SHORT, 4, POLLIN);
+            while (true) {
+                if (closed) throw new IOException("TUN device closed");
+                pollfd.set(JAVA_SHORT, 6, (short) 0);
+                if (LibC.poll(pollfd, POLL_MILLIS) == 0) continue;
+                short revents = pollfd.get(JAVA_SHORT, 6);
+                if ((revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) throw new IOException("TUN device error (revents " + revents + ")");
+                long n = LibC.read(fd, readBuf, Math.min(readBuf.byteSize(), dst.length));
+                if (n == 0) throw new IOException("TUN device closed");
+                MemorySegment.copy(readBuf, JAVA_BYTE, 0, dst, 0, (int) n);
+                return (int) n;
+            }
+        } finally {
+            readLock.unlock();
+        }
     }
 
     @Override
     public synchronized void write(byte[] src, int offset, int length) throws IOException {
+        if (closed) throw new IOException("TUN device closed");
         MemorySegment.copy(src, offset, writeBuf, JAVA_BYTE, 0, length);
         LibC.write(fd, writeBuf, length);
     }
@@ -97,10 +132,27 @@ public final class TunDevice implements PacketDevice {
         return fd;
     }
 
+    /**
+     * Closes the device. Waits (briefly) for an in-progress read() to notice and return, and for any write() to
+     * finish, so the fd number is never closed under them: it could be reused by the next open() and the old reader
+     * would then steal packets from a different device.
+     */
     @Override
     public void close() throws IOException {
         if (closed) return;
         closed = true;
-        LibC.close(fd);
+        boolean locked = false;
+        try {
+            locked = readLock.tryLock(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            synchronized (this) { // no write() in progress
+                LibC.close(fd);
+            }
+        } finally {
+            if (locked) readLock.unlock();
+        }
     }
 }

@@ -1,15 +1,17 @@
-# /etc/vpnit/server.conf   (install -m 0640 -g vpnit server.conf /etc/vpnit/server.conf)
+# /etc/vpnit/server.conf   (root:vpnit, mode 0640)
 [Interface]
 PrivateKey = <output of: vpnit genkey>
 Address = 10.99.0.1/24
 ListenPort = 51820
 Name = vpnit0
+# The address clients connect to. Goes into the invite codes printed by `vpnit peer add`.
+PublicEndpoint = <Elastic IP>:51820
 
-# One [Peer] per client. Give each client its own /32 inside Address's subnet.
-[Peer]
-PublicKey = <laptop's public key>
-AllowedIPs = 10.99.0.2/32
-
-[Peer]
-PublicKey = <phone's public key>
-AllowedIPs = 10.99.0.3/32
+# No [Peer] sections needed here: add clients with
+#   sudo vpnit peer add <name>
+# which appends a section like this one and applies it to the running server.
+#
+# [Peer]
+# Name = laptop
+# PublicKey = <laptop's public key>
+# AllowedIPs = 10.99.0.2/32

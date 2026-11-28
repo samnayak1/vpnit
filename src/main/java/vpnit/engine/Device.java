@@ -16,7 +16,7 @@ import java.nio.channels.DatagramChannel;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,9 +47,12 @@ public final class Device implements AutoCloseable {
     private record IndexEntry(Peer peer, Session session) {}
 
     private final byte[] privateKey;
-    private final List<Peer> peers;
-    private final Map<String, Peer> peersByKey = new HashMap<>();
-    private final Router router;
+    // Peers can be added and removed while running (`vpnit peer add/remove`). Readers on the hot paths just see the
+    // current list/map/router; writers hold peerAdminLock and publish a fresh Router.
+    private final List<Peer> peers = new CopyOnWriteArrayList<>();
+    private final Map<String, Peer> peersByKey = new ConcurrentHashMap<>();
+    private volatile Router router;
+    private final Object peerAdminLock = new Object();
     private final PacketDevice tun;
     private final DatagramChannel udp;
     private final Clock clock;
@@ -64,18 +67,98 @@ public final class Device implements AutoCloseable {
         this.tun = tun;
         this.udp = udp;
         this.clock = clock;
-        List<Peer> list = new ArrayList<>();
         for (Config.PeerConfig pc : peerConfigs) {
-            InetSocketAddress ep = pc.endpoint() == null ? null : vpnit.Main.parseHostPort(pc.endpoint());
-            if (ep != null && ep.isUnresolved()) throw new IllegalArgumentException("cannot resolve endpoint " + pc.endpoint());
-            Peer p = new Peer(pc.publicKey(), pc.allowedIps(), ep, pc.persistentKeepalive());
+            Peer p = newPeer(pc);
             if (peersByKey.put(Keys.encode(pc.publicKey()), p) != null) {
                 throw new IllegalArgumentException("duplicate peer " + p);
             }
-            list.add(p);
+            peers.add(p);
         }
-        this.peers = List.copyOf(list);
         this.router = new Router(peers);
+    }
+
+    private static Peer newPeer(Config.PeerConfig pc) {
+        InetSocketAddress ep = pc.endpoint() == null ? null : vpnit.Main.parseHostPort(pc.endpoint());
+        if (ep != null && ep.isUnresolved()) throw new IllegalArgumentException("cannot resolve endpoint " + pc.endpoint());
+        return new Peer(pc.publicKey(), pc.allowedIps(), ep, pc.persistentKeepalive());
+    }
+
+    // =====================================================================================================
+    // Live peer management
+    // =====================================================================================================
+
+    /** Adds a peer while running. Throws if the key already exists or its AllowedIPs overlap another peer's. */
+    public void addPeer(Config.PeerConfig pc) {
+        synchronized (peerAdminLock) {
+            String key = Keys.encode(pc.publicKey());
+            if (peersByKey.containsKey(key)) throw new IllegalArgumentException("peer already exists: " + key);
+            Peer p = newPeer(pc);
+            List<Peer> next = new ArrayList<>(peers);
+            next.add(p);
+            Router r = new Router(next); // validates AllowedIPs before anything changes
+            peers.add(p);
+            peersByKey.put(key, p);
+            router = r;
+            Log.info("%s added (allowed ips %s)", p, pc.allowedIps());
+        }
+    }
+
+    /** Removes a peer while running and wipes its sessions. Returns false if there was no such peer. */
+    public boolean removePeer(byte[] publicKey) {
+        Peer p;
+        synchronized (peerAdminLock) {
+            p = peersByKey.remove(Keys.encode(publicKey));
+            if (p == null) return false;
+            peers.remove(p);
+            router = new Router(peers);
+        }
+        synchronized (p) {
+            discard(p.current);
+            discard(p.previous);
+            discard(p.next);
+            p.current = p.previous = p.next = null;
+            if (p.pending != null) {
+                indexes.remove(p.pending.localIndex());
+                p.pending.handshake().close();
+                p.pending = null;
+            }
+            p.queue.clear();
+        }
+        Log.info("%s removed", p);
+        return true;
+    }
+
+    /** Live numbers for one peer. {@code handshakeSecondsAgo} is -1 if there has never been a handshake. */
+    public record PeerStats(String publicKey, String endpoint, long handshakeSecondsAgo, long rxBytes, long txBytes,
+                            boolean sessionActive) {}
+
+    public List<PeerStats> peerStats() {
+        long now = clock.nanos();
+        List<PeerStats> out = new ArrayList<>();
+        for (Peer p : peers) {
+            InetSocketAddress ep = p.endpoint;
+            long hs = p.lastHandshakeNanos;
+            boolean active;
+            synchronized (p) {
+                active = p.current != null && !p.current.isDestroyed();
+            }
+            out.add(new PeerStats(Keys.encode(p.publicKey()),
+                    ep == null ? null : ep.getAddress().getHostAddress() + ":" + ep.getPort(),
+                    hs == Peer.NEVER ? -1 : TimeUnit.NANOSECONDS.toSeconds(now - hs),
+                    p.rxBytes.get(), p.txBytes.get(), active));
+        }
+        return out;
+    }
+
+    /** One tab-separated line per peer for `vpnit peer list`: key, endpoint, handshake seconds ago, rx, tx. */
+    public String peerTable() {
+        StringBuilder sb = new StringBuilder();
+        for (PeerStats s : peerStats()) {
+            sb.append(s.publicKey()).append('\t').append(s.endpoint() == null ? "-" : s.endpoint()).append('\t')
+                    .append(s.handshakeSecondsAgo()).append('\t').append(s.rxBytes()).append('\t')
+                    .append(s.txBytes()).append('\n');
+        }
+        return sb.toString();
     }
 
     public void start() {

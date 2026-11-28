@@ -20,8 +20,10 @@ import java.util.Locale;
  * ListenPort = 51820              # optional; omit on clients for a random port
  * MTU = 1420                      # optional
  * Name = vpnit0                   # optional TUN interface name
+ * PublicEndpoint = 203.0.113.7:51820  # optional; server only: the address put into invite codes
  *
- * [Peer]                          # one section per peer
+ * [Peer]                          # zero or more sections, one per peer
+ * Name = alice                    # optional label, used by `vpnit peer`
  * PublicKey = &lt;base64&gt;
  * AllowedIPs = 10.99.0.2/32       # inner IPs this peer may use / that are routed to it
  * Endpoint = vpn.example.com:51820   # optional; required on the side that connects first
@@ -30,9 +32,15 @@ import java.util.Locale;
  */
 public record Config(Interface iface, List<PeerConfig> peers) {
 
-    public record Interface(byte[] privateKey, List<String> addresses, int listenPort, int mtu, String name) {}
+    public record Interface(byte[] privateKey, List<String> addresses, int listenPort, int mtu, String name,
+                            String publicEndpoint) {}
 
-    public record PeerConfig(byte[] publicKey, List<Cidr> allowedIps, String endpoint, int persistentKeepalive) {}
+    /** @param name optional label (null if none) */
+    public record PeerConfig(byte[] publicKey, List<Cidr> allowedIps, String endpoint, int persistentKeepalive, String name) {
+        public PeerConfig(byte[] publicKey, List<Cidr> allowedIps, String endpoint, int persistentKeepalive) {
+            this(publicKey, allowedIps, endpoint, persistentKeepalive, null);
+        }
+    }
 
     public static Config load(Path path) throws IOException {
         return parse(Files.readString(path));
@@ -93,6 +101,7 @@ public record Config(Interface iface, List<PeerConfig> peers) {
         int listenPort = 0;
         int mtu = 1420;
         String name = "vpnit0";
+        String publicEndpoint;
         final List<PeerBuilder> peers = new ArrayList<>();
 
         void set(String key, String v) {
@@ -111,6 +120,10 @@ public record Config(Interface iface, List<PeerConfig> peers) {
                     if (mtu < 576 || mtu > 65535) throw new IllegalArgumentException("MTU out of range");
                 }
                 case "name" -> name = v;
+                case "publicendpoint" -> {
+                    Main.parseHostPortUnresolved(v);
+                    publicEndpoint = v;
+                }
                 default -> throw new IllegalArgumentException("unknown [Interface] key: " + key);
             }
         }
@@ -118,7 +131,6 @@ public record Config(Interface iface, List<PeerConfig> peers) {
         Config build() {
             if (!sawInterface) throw new IllegalArgumentException("missing [Interface] section");
             if (privateKey == null) throw new IllegalArgumentException("[Interface] needs PrivateKey");
-            if (peers.isEmpty()) throw new IllegalArgumentException("need at least one [Peer]");
             List<PeerConfig> ps = new ArrayList<>();
             for (int i = 0; i < peers.size(); i++) {
                 try {
@@ -127,7 +139,8 @@ public record Config(Interface iface, List<PeerConfig> peers) {
                     throw new IllegalArgumentException("[Peer] #" + (i + 1) + ": " + e.getMessage(), e);
                 }
             }
-            return new Config(new Interface(privateKey, List.copyOf(addresses), listenPort, mtu, name), List.copyOf(ps));
+            return new Config(new Interface(privateKey, List.copyOf(addresses), listenPort, mtu, name, publicEndpoint),
+                    List.copyOf(ps));
         }
     }
 
@@ -136,9 +149,11 @@ public record Config(Interface iface, List<PeerConfig> peers) {
         final List<Cidr> allowedIps = new ArrayList<>();
         String endpoint;
         int keepalive;
+        String name;
 
         void set(String key, String v) {
             switch (key) {
+                case "name" -> name = v;
                 case "publickey" -> publicKey = Keys.decode(v);
                 case "allowedips" -> list(v).forEach(s -> allowedIps.add(Cidr.parse(s)));
                 case "endpoint" -> {
@@ -155,7 +170,7 @@ public record Config(Interface iface, List<PeerConfig> peers) {
 
         PeerConfig build() {
             if (publicKey == null) throw new IllegalArgumentException("missing PublicKey");
-            return new PeerConfig(publicKey, List.copyOf(allowedIps), endpoint, keepalive);
+            return new PeerConfig(publicKey, List.copyOf(allowedIps), endpoint, keepalive, name);
         }
     }
 

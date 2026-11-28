@@ -43,49 +43,58 @@ native-image-utils generate $(printf -- '--input-dir=%s ' /tmp/agent/run-*) --ou
 
 ## Run
 
-```sh
-./vpnit genkey > server.key
-./vpnit pubkey < server.key
-```
+### Server: start it, then add clients from the terminal
 
-Server config (`server.conf`):
+The server config needs no `[Peer]` sections to begin with:
 
 ```ini
+# /etc/vpnit/server.conf
 [Interface]
-PrivateKey = <server private key>
+PrivateKey = <output of: vpnit genkey>
 Address = 10.99.0.1/24
 ListenPort = 51820
-
-[Peer]
-PublicKey = <client public key>
-AllowedIPs = 10.99.0.2/32
-```
-
-Client config (`client.conf`):
-
-```ini
-[Interface]
-PrivateKey = <client private key>
-Address = 10.99.0.2/24
-
-[Peer]
-PublicKey = <server public key>
-AllowedIPs = 10.99.0.1/32
-Endpoint = <server ip>:51820
-PersistentKeepalive = 25
+PublicEndpoint = <server's public IP>:51820     # goes into invite codes
 ```
 
 ```sh
-sudo ./vpnit up server.conf      # on the server
-sudo ./vpnit up client.conf      # on the client
-ping 10.99.0.1                   # from the client
+sudo vpnit up /etc/vpnit/server.conf          # or: sudo systemctl enable --now vpnit@server
+
+sudo vpnit peer add laptop                    # picks 10.99.0.2, adds it live, prints an invite code
+sudo vpnit peer list                          # name, address, endpoint, last handshake, traffic
+sudo vpnit peer remove laptop                 # cut off immediately and remove from the config
 ```
 
+`peer add` saves the new `[Peer]` to the config file and tells the running server over its control socket, so no
+restart is needed. Its invite code (`vpnit1:...`) contains everything the client needs, **including a freshly generated
+private key for that client**, so send it privately. If the client would rather keep its key to itself, it clicks
+"Generate my key" in the UI, sends you the public key, and you run `vpnit peer add laptop --pubkey <KEY>`; that
+invite contains no secret.
+
+### Client: the web page
+
+```sh
+sudo vpnit ui            # prints  http://localhost:7777/#t=<token>  - open it in a browser
+```
+
+![](docs/ui.png)
+
+Paste the invite, choose "Only the VPN network" or "All my traffic", **Save**, then **Connect**. The page shows the
+last handshake and traffic, and **Disconnect** removes the interface and routes again. It writes
+`/etc/vpnit/client.conf` (mode 0600; change with `--config`). Ctrl+C in the terminal stops the page and disconnects.
+
+The page only listens on localhost and needs the token in the printed link. It also checks the Host and Origin
+headers, so other websites can't drive it. In WSL2, a browser on Windows can open the link directly.
+
+Without a browser: `sudo vpnit join <invite> [--full]` writes the same config, then `sudo vpnit up /etc/vpnit/client.conf`.
+
+### By hand
+
+Config files can still be written by hand (`vpnit genkey`, `vpnit pubkey`, and `deploy/*.conf.example`).
 `up` creates the TUN interface, sets its address and MTU, installs routes for the peers' AllowedIPs, and runs until
 killed (Ctrl+C / SIGTERM removes what it added). It needs root or `CAP_NET_ADMIN`.
 
 ```sh
-sudo ./vpnit status          # like `wg show`: endpoints, latest handshake, traffic per peer
+sudo vpnit status          # like `wg show`: endpoints, latest handshake, traffic per peer
 ```
 
 ### Full tunnel (send all client traffic through the server)
@@ -127,6 +136,7 @@ VPNIT_BIN=target/vpnit-native scripts/netns-test.sh all    # the same against th
 | `multi`     | Two clients on one server; client-to-client through the server; `vpnit status`                 |
 | `full`      | Full tunnel to an "internet" host behind the server; LAN stays direct; rules removed on exit   |
 | `limited`   | `full` with CAP_NET_ADMIN as vpnit's only capability, as under the systemd unit                |
+| `manage`    | Server with no peers → `peer add` → invite → client sets up and connects via the `ui` API → `peer list` → disconnect/reconnect → `peer remove` |
 
 The test runs in its own PID namespace, so no vpnit process can outlive it.
 
@@ -140,7 +150,11 @@ See [deploy/EC2.md](deploy/EC2.md): native binary, `scripts/install.sh` (systemd
 ```
 src/main/java/vpnit/
   Main.java, Config.java, Log.java   CLI, WireGuard-style config parser, logging
-  ControlSocket.java                 Unix socket the daemon answers `vpnit status` on
+  Tunnel.java                        one running interface (TUN + addresses + routes + engine + control socket)
+  ControlSocket.java                 Unix socket the daemon answers `status`, `peers`, `add-peer`, `remove-peer` on
+  PeerAdmin.java, Invite.java        server: address allocation, safe config edits, invite codes
+  UiServer.java, ClientSetup.java    client: the localhost web page and the config it writes
+resources/vpnit/ui/index.html        the page (no external fonts or scripts)
   sys/      LibC (FFM + errno), TunDevice, NetConfig (`ip` commands), Routing (routes + policy rules), PacketDevice
   crypto/   Keys (X25519), NoiseHandshake (IK initiator/responder)
   proto/    Messages (wire format), Session (AEAD + counters), ReplayWindow, Cidr
@@ -166,6 +180,7 @@ An empty DATA message is a keepalive. The overhead per packet is 32 bytes plus o
 - [x] M5: AllowedIPs routes, full tunnel via policy routing, server forwarding/NAT/firewall/MSS-clamping script
 - [x] M6: GraalVM native image (FFM metadata from the tracing agent, `selftest`, memory comparison)
 - [x] M7: EC2 deployment: hardened systemd units, installer, firewall service, guide
+- [x] M8: `vpnit peer add/list/remove` (live, no restart), invite codes, `vpnit ui` web page, `vpnit join`
 
 Known gaps: no cookie/DoS-mitigation messages (handshake inits cost a DH computation each), and
 IPv6 inside the tunnel is parsed but untested.

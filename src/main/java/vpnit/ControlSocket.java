@@ -11,7 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -41,7 +41,11 @@ public final class ControlSocket implements AutoCloseable {
         return runDir().resolve(ifname + ".sock");
     }
 
-    public static ControlSocket start(String ifname, Supplier<String> status) throws IOException {
+    /**
+     * @param handler maps one command line (e.g. "status", "add-peer KEY 10.99.0.5/32") to its reply. An exception
+     *                becomes an "error: ..." reply, so a bad command can't kill the daemon.
+     */
+    public static ControlSocket start(String ifname, Function<String, String> handler) throws IOException {
         Path dir = runDir();
         if (!Files.isDirectory(dir)) {
             Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
@@ -55,18 +59,20 @@ public final class ControlSocket implements AutoCloseable {
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
 
         ControlSocket cs = new ControlSocket(path, server);
-        Thread.ofPlatform().name("control").daemon(true).start(() -> cs.serve(status));
+        Thread.ofPlatform().name("control").daemon(true).start(() -> cs.serve(handler));
         return cs;
     }
 
-    private void serve(Supplier<String> status) {
+    private void serve(Function<String, String> handler) {
         while (server.isOpen()) {
             try (SocketChannel client = server.accept()) {
                 String cmd = readLine(client);
-                String reply = switch (cmd) {
-                    case "status" -> status.get();
-                    default -> "error: unknown command '" + cmd + "'\n";
-                };
+                String reply;
+                try {
+                    reply = handler.apply(cmd);
+                } catch (RuntimeException e) {
+                    reply = "error: " + e.getMessage() + "\n";
+                }
                 ByteBuffer out = ByteBuffer.wrap(reply.getBytes(StandardCharsets.UTF_8));
                 while (out.hasRemaining()) client.write(out);
             } catch (IOException e) {
@@ -76,7 +82,7 @@ public final class ControlSocket implements AutoCloseable {
     }
 
     private static String readLine(SocketChannel ch) throws IOException {
-        ByteBuffer in = ByteBuffer.allocate(256);
+        ByteBuffer in = ByteBuffer.allocate(1024);
         while (in.hasRemaining()) {
             if (ch.read(in) < 0) break;
             byte[] a = in.array();

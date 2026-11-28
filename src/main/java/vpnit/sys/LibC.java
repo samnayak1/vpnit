@@ -61,6 +61,9 @@ public final class LibC {
     // int close(int fd);
     private static final MethodHandle CLOSE = downcall("close",
             FunctionDescriptor.of(JAVA_INT, JAVA_INT), CAPTURE_ERRNO);
+    // int poll(struct pollfd *fds, nfds_t nfds, int timeout);
+    private static final MethodHandle POLL = downcall("poll",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), CAPTURE_ERRNO);
     // char *strerror(int errnum);   (no errno capture needed)
     private static final MethodHandle STRERROR = downcall("strerror",
             FunctionDescriptor.of(ADDRESS, JAVA_INT));
@@ -141,6 +144,26 @@ public final class LibC {
             throw rethrow(t);
         }
         if (rc < 0) throw new ErrnoException("close", errno(cap));
+    }
+
+    /**
+     * poll() on one struct pollfd (8 bytes: int fd, short events, short revents). Returns the number of ready
+     * descriptors (0 on timeout); EINTR is reported as 0 so callers simply loop.
+     */
+    public static int poll(MemorySegment pollfd, int timeoutMillis) throws ErrnoException {
+        MemorySegment cap = CAPTURE.get();
+        int rc;
+        try {
+            rc = (int) POLL.invokeExact(cap, pollfd, 1L, timeoutMillis);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+        if (rc < 0) {
+            int e = errno(cap);
+            if (e == EINTR) return 0;
+            throw new ErrnoException("poll", e);
+        }
+        return rc;
     }
 
     public static String strerror(int errnum) {

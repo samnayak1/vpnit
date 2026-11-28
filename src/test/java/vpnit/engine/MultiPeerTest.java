@@ -138,6 +138,40 @@ class MultiPeerTest {
     }
 
     @Test
+    void peersCanBeAddedAndRemovedWhileRunning() throws Exception {
+        // Server starts knowing only c1.
+        DatagramChannel udp = DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", 0));
+        serverPort = ((InetSocketAddress) udp.getLocalAddress()).getPort();
+        server = device(serverPriv, serverTun, udp, List.of(
+                new Config.PeerConfig(c1Pub, List.of(Cidr.parse("10.99.0.2/32")), null, 0)));
+        client(c2Priv, c2Tun, serverPort);
+
+        c2Tun.fromOs.add(ipv4("10.99.0.3", "10.99.0.1", "before add"));
+        assertNull(serverTun.deliveredQuickly(), "unknown client is ignored");
+
+        server.addPeer(new Config.PeerConfig(c2Pub, List.of(Cidr.parse("10.99.0.3/32")), null, 0));
+        DeviceTest.FakeClock c = clock;
+        c.advanceSeconds(6); // let the client's handshake retry timer fire
+        for (Device d : List.of(server)) d.tick();
+        toClose.stream().filter(x -> x != server).forEach(x -> ((Device) x).tick());
+        assertNotNull(serverTun.delivered(), "after add-peer the client gets through (queued packet or retry)");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> server.addPeer(new Config.PeerConfig(c2Pub, List.of(Cidr.parse("10.99.0.9/32")), null, 0)),
+                "same key twice");
+        assertThrows(IllegalArgumentException.class,
+                () -> server.addPeer(new Config.PeerConfig(Keys.publicKey(Keys.generatePrivateKey()),
+                        List.of(Cidr.parse("10.99.0.3/32")), null, 0)),
+                "overlapping AllowedIPs");
+
+        assertTrue(server.removePeer(c2Pub));
+        assertFalse(server.removePeer(c2Pub));
+        c2Tun.fromOs.add(ipv4("10.99.0.3", "10.99.0.1", "after remove"));
+        assertNull(serverTun.deliveredQuickly(), "removed client's session keys are gone");
+        assertEquals(1, server.peerStats().size());
+    }
+
+    @Test
     void statusListsPeersHandshakesAndTraffic() throws Exception {
         startServer();
         client(c1Priv, c1Tun, serverPort);

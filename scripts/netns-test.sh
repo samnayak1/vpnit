@@ -13,12 +13,14 @@
 #   full       A is a full-tunnel client (AllowedIPs 0.0.0.0/0); C plays "the internet" behind B.
 #              A reaches C only through the tunnel; the rules are removed again when A stops.
 #   limited    "full", but vpnit runs with CAP_NET_ADMIN as its only capability (as under systemd)
+#   manage     server starts with no peers; `vpnit peer add` creates an invite; the client sets up and connects
+#              through the `vpnit ui` web API; disconnect/reconnect; `vpnit peer remove` cuts the client off
 #
 # Needs no sudo: it re-runs itself inside an unprivileged user namespace (`unshare -r`), where it is
 # "root" for networking purposes only. Also works when run as real root.
 # VPNIT_BIN=target/vpnit-native runs the tests against the GraalVM native binary.
 #
-# usage: scripts/netns-test.sh [encrypted|plain|multi|full|limited|all]
+# usage: scripts/netns-test.sh [encrypted|plain|multi|full|limited|manage|all]
 set -euo pipefail
 
 MODE="${1:-encrypted}"
@@ -27,7 +29,7 @@ VPNIT="${VPNIT_BIN:-$ROOT/vpnit}"   # VPNIT_BIN=target/vpnit-native tests the Gr
 PATTERN=deadbeefcafef00d   # ping fills its payload with this; we look for it on the wire
 
 if [[ "$MODE" == all ]]; then
-  for m in plain encrypted multi full limited; do "$0" "$m" || exit 1; echo; done
+  for m in plain encrypted multi full limited manage; do "$0" "$m" || exit 1; echo; done
   echo "ALL PASSED"; exit 0
 fi
 
@@ -238,6 +240,70 @@ AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
     kill -TERM "$A_PID"; wait "$A_PID" 2>/dev/null || true
     if ip rule | grep -q 'lookup 51820\|sport'; then ip rule; fail "rules left behind"; fi
     ip rule
+    ;;
+
+  # -------------------------------------------------------------------------------------------- manage
+  manage)
+    cat >"$WORK/b.conf" <<CONF
+[Interface]
+PrivateKey = $B_PRIV
+Address = 10.99.0.1/24
+ListenPort = 51820
+Name = tunB
+PublicEndpoint = 192.168.77.2:51820
+CONF
+    run b inB up "$WORK/b.conf"
+    wait_for_iface inB tunB
+    sleep 0.5
+    srv() { VPNIT_RUN_DIR="$WORK/run-b" inB "$VPNIT" "$@"; }
+
+    echo "== server: vpnit peer add alice"
+    srv peer add alice --config "$WORK/b.conf" | tee "$WORK/add.out"
+    grep -q "no restart needed" "$WORK/add.out" || fail "peer was not added live"
+    INVITE=$(grep -o 'vpnit1:[A-Za-z0-9_-]*' "$WORK/add.out")
+    [[ -n "$INVITE" ]] || fail "no invite printed"
+    grep -q 'Name = alice' "$WORK/b.conf" || fail "peer not saved to the config"
+
+    echo "== client: vpnit ui"
+    run a "" ui --port 7777 --config "$WORK/a.conf"
+    for _ in $(seq 1 100); do grep -q '#t=' "$WORK/a.log" && break; sleep 0.1; done
+    TOKEN=$(grep -o '#t=[A-Za-z0-9_-]*' "$WORK/a.log" | head -1 | cut -c4-)
+    [[ -n "$TOKEN" ]] || fail "ui did not print its URL"
+    ui() { curl -sS -H "X-Vpnit-Token: $TOKEN" "$@"; }
+    uipost() { ui -X POST -H 'Content-Type: application/x-www-form-urlencoded' "$@"; }
+    curl -sS -o /dev/null -w '   page: HTTP %{http_code}\n' http://127.0.0.1:7777/
+    [[ $(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:7777/api/state) == 401 ]] || fail "api without token must be 401"
+    echo "   api without token: 401 (good)"
+
+    echo "== client: paste invite, connect"
+    uipost --data-urlencode "invite=$INVITE" --data-urlencode "mode=split" http://127.0.0.1:7777/api/setup \
+      | grep -q '"configured":true' || fail "setup via ui"
+    uipost http://127.0.0.1:7777/api/connect | grep -q '"connected":true' || fail "connect via ui"
+    wait_for_iface "" vpnit0
+    ping -c 3 -W 2 10.99.0.1 >/dev/null || fail "ping server after ui connect"
+    echo "   ping 10.99.0.1 through the tunnel: ok"
+    echo "   ui state: $(ui http://127.0.0.1:7777/api/state | grep -o '"connected":[a-z]*\|"handshakeSecondsAgo":[0-9-]*' | tr '\n' ' ')"
+
+    echo "== server: vpnit peer list"
+    srv peer list --config "$WORK/b.conf" | tee "$WORK/list.out"
+    grep -Eq '^alice +10\.99\.0\.2 +192\.168\.77\.1:[0-9]+ +[0-9]+s ago' "$WORK/list.out" || fail "alice not listed with a handshake"
+
+    echo "== client: disconnect (interface must disappear), then reconnect"
+    uipost http://127.0.0.1:7777/api/disconnect | grep -q '"connected":false' || fail "disconnect"
+    for _ in $(seq 1 30); do ip link show vpnit0 >/dev/null 2>&1 || break; sleep 0.1; done
+    if ip link show vpnit0 >/dev/null 2>&1; then fail "vpnit0 still exists after disconnect"; fi
+    echo "   vpnit0 gone"
+    uipost http://127.0.0.1:7777/api/connect | grep -q '"connected":true' || fail "reconnect: $(ui http://127.0.0.1:7777/api/state)"
+    wait_for_iface "" vpnit0
+    ping -c 2 -W 2 10.99.0.1 >/dev/null || fail "ping after reconnect"
+    echo "   reconnected, ping ok"
+
+    echo "== server: vpnit peer remove alice"
+    srv peer remove alice --config "$WORK/b.conf" | tee "$WORK/rm.out"
+    grep -q "no restart needed" "$WORK/rm.out" || fail "peer was not removed live"
+    if ping -c 2 -W 1 10.99.0.1 >/dev/null 2>&1; then fail "alice can still reach the server after removal"; fi
+    echo "   alice is cut off"
+    if grep -q 'alice' "$WORK/b.conf"; then fail "alice still in the config"; fi
     ;;
 
   *) echo "unknown mode: $MODE"; exit 2 ;;

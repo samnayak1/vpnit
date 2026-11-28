@@ -46,10 +46,34 @@ class ConfigTest {
     }
 
     @Test
-    void requiresKeysAndPeers() {
+    void requiresKeys() {
         assertThrows(IllegalArgumentException.class, () -> Config.parse("[Interface]\nAddress = 10.0.0.1/24\n"));
-        assertThrows(IllegalArgumentException.class, () -> Config.parse("[Interface]\nPrivateKey = " + priv + "\n"));
         assertThrows(IllegalArgumentException.class, () -> Config.parse(
                 "[Interface]\nPrivateKey = " + priv + "\n[Peer]\nAllowedIPs = 10.0.0.2/32\n"));
+    }
+
+    @Test
+    void serverWithoutPeersIsValid() {
+        // A fresh server has no clients until `vpnit peer add`.
+        assertTrue(Config.parse("[Interface]\nPrivateKey = " + priv + "\n").peers().isEmpty());
+    }
+
+    @Test
+    void peerNamesAndPublicEndpoint() {
+        Config c = Config.parse("""
+                [Interface]
+                PrivateKey = %s
+                Address = 10.99.0.1/24
+                PublicEndpoint = 203.0.113.7:51820
+
+                [Peer]
+                Name = alice
+                PublicKey = %s
+                AllowedIPs = 10.99.0.2/32
+                """.formatted(priv, pub));
+        assertEquals("203.0.113.7:51820", c.iface().publicEndpoint());
+        assertEquals("alice", c.peers().getFirst().name());
+        assertThrows(IllegalArgumentException.class,
+                () -> Config.parse("[Interface]\nPrivateKey = " + priv + "\nPublicEndpoint = nope\n"));
     }
 }

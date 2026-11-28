@@ -37,7 +37,7 @@ class ControlSocketTest {
         if (!Files.isWritable(dir.getParent() == null ? dir : dir.getParent()) && !Files.isWritable(dir)) {
             return; // e.g. /run/vpnit as non-root: covered by the namespace test instead
         }
-        try (ControlSocket _ = ControlSocket.start("vpnit-test", () -> "ok\n")) { // only needs to stay open
+        try (ControlSocket _ = ControlSocket.start("vpnit-test", cmd -> cmd.equals("status") ? "ok\n" : "error: unknown\n")) { // only needs to stay open
             Path sock = dir.resolve("vpnit-test.sock");
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(sock)));
             assertEquals("ok\n", ControlSocket.query(sock, "status"));

@@ -60,66 +60,55 @@ sudo systemctl enable vpnit-firewall                      # reload the firewall 
 **Open a second SSH session now and check it works** before closing the first one. If you get locked out, use
 EC2 Instance Connect / Serial Console, or temporarily detach the instance's security group SSH rule and fix it.
 
-Keys:
+Create the server config. It starts with no peers: you add clients with `vpnit peer add` afterwards.
 
 ```sh
-umask 077
-vpnit genkey | sudo tee /etc/vpnit/server.key | vpnit pubkey     # prints the server's PUBLIC key: note it
-```
-
-On your laptop, make the client's keys too:
-
-```sh
-umask 077; ./vpnit genkey > client.key; ./vpnit pubkey < client.key   # note the client's public key
-```
-
-Back on the server, create `/etc/vpnit/server.conf` (see `deploy/server.conf.example`):
-
-```ini
+sudo tee /etc/vpnit/server.conf >/dev/null <<EOF
 [Interface]
-PrivateKey = <contents of /etc/vpnit/server.key>
+PrivateKey = $(vpnit genkey)
 Address = 10.99.0.1/24
 ListenPort = 51820
 Name = vpnit0
-
-[Peer]
-PublicKey = <client public key>
-AllowedIPs = 10.99.0.2/32
-```
-
-```sh
+PublicEndpoint = <Elastic IP>:51820
+EOF
 sudo chgrp vpnit /etc/vpnit/server.conf && sudo chmod 0640 /etc/vpnit/server.conf
 sudo systemctl enable --now vpnit@server
 sudo vpnit status
-journalctl -u vpnit@server -f
 ```
+
+Add your laptop as a client:
+
+```sh
+sudo vpnit peer add laptop
+```
+
+This picks the next free address (10.99.0.2), saves the peer to `server.conf`, applies it to the running server
+without a restart, and prints an **invite code** (`vpnit1:...`). The invite contains the laptop's new private key,
+so copy it to the laptop privately: over your SSH session, not a chat channel. `sudo vpnit peer list` shows all
+clients and their last handshake. `sudo vpnit peer remove laptop` cuts one off immediately.
 
 ## 4. Connect the client (laptop)
 
-`client.conf` (see `deploy/client.conf.example`), mode 0600:
-
-```ini
-[Interface]
-PrivateKey = <contents of client.key>
-Address = 10.99.0.2/24
-
-[Peer]
-PublicKey = <server public key>
-Endpoint = <Elastic IP>:51820
-AllowedIPs = 0.0.0.0/0, ::/0
-PersistentKeepalive = 25
+```sh
+sudo target/vpnit-native ui          # or: sudo ./vpnit ui
 ```
+
+Open the printed `http://localhost:7777/#t=...` link. In WSL2, the Windows browser can open it directly. Paste
+the invite, pick **Only the VPN network** for a first test, **Save**, then **Connect**. The page should show a
+recent handshake. Switch to **All my traffic** once that works.
+
+Without a browser:
 
 ```sh
-sudo ./vpnit up client.conf          # or target/vpnit-native up client.conf
+sudo target/vpnit-native join '<invite>'          # add --full for all traffic
+sudo target/vpnit-native up /etc/vpnit/client.conf
 ```
 
-In another terminal:
+Check it in another terminal:
 
 ```sh
 ping 10.99.0.1                       # the server's tunnel address
-curl -4 https://ifconfig.me          # should print the Elastic IP
-sudo ./vpnit status                  # latest handshake, transfer counters
+curl -4 https://ifconfig.me          # with "All my traffic": should print the Elastic IP
 ```
 
 DNS isn't changed by vpnit. With a full tunnel your DNS queries go through the tunnel to whatever resolver you
@@ -132,7 +121,7 @@ which is fine: `PersistentKeepalive` keeps that mapping open.
 
 | Symptom | Likely cause / check |
 |---|---|
-| `latest handshake: never` on the client | Security group lacks UDP 51820; `sudo nft list table inet vpnit`; wrong public key or Endpoint; `journalctl -u vpnit@server` with `-v` added to ExecStart |
+| No handshake ("Connecting…" in the UI, `never` in `vpnit status`) | Security group lacks UDP 51820; `sudo nft list table inet vpnit`; wrong public key or Endpoint; `journalctl -u vpnit@server` with `-v` added to ExecStart |
 | Handshake OK, can ping 10.99.0.1, no internet | `sysctl net.ipv4.ip_forward` must be 1; `--wan` interface name wrong (masquerade never matches); check `sudo conntrack -L -s 10.99.0.2` |
 | Small pages load, big downloads hang | MTU/MSS: check the MSS clamp rules exist; try `MTU = 1380` on both sides |
 | Works, then stops after minutes idle | Client needs `PersistentKeepalive = 25` |
