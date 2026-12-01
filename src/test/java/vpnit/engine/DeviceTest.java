@@ -185,6 +185,28 @@ class DeviceTest {
     }
 
     @Test
+    void reconnectsQuicklyAfterTheServerRestarts() throws Exception {
+        handshake();
+        int port = serverPort();
+        server.close(); // the server forgets every session, as after a restart
+        FakeTun newServerTun = new FakeTun();
+        Device restarted = start(serverPriv, newServerTun,
+                DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", port)),
+                new Config.PeerConfig(clientPub, List.of(Cidr.parse("10.99.0.1/32")), null, 0));
+
+        // The client still has a valid-looking session and keeps using it: the new server drops these.
+        clientTun.fromOs.add(ipv4("10.99.0.1", "10.99.0.2", "lost"));
+        assertNull(newServerTun.deliveredQuickly());
+
+        clock.advanceSeconds(16); // sent data, no reply for > KEEPALIVE_TIMEOUT + REKEY_TIMEOUT
+        client.tick();
+        await(() -> currentSession(restarted, clientPub) != null || restarted.peer(clientPub).next != null);
+        byte[] p = ipv4("10.99.0.1", "10.99.0.2", "after restart");
+        clientTun.fromOs.add(p);
+        assertArrayEquals(p, newServerTun.delivered(), "recovered in seconds, not after the 2-minute rekey");
+    }
+
+    @Test
     void handshakeRetriesThenGivesUp() throws Exception {
         server.close(); // nobody answers
         clientTun.fromOs.add(ipv4("10.99.0.1", "10.99.0.2", "into the void"));

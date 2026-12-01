@@ -30,6 +30,7 @@ local os -> TUN interface ->  onTunPacket() ->  encrypt/session -> outgoing UDP 
  
  */
 
+//void close() throws Exception, which gets called automatically when a resource is declared inside a try-with-resources block to prevent resource leaks.
 public final class Device implements AutoCloseable {
     //copying constansts from wireguard
     static final long REKEY_AFTER_TIME = TimeUnit.SECONDS.toNanos(120);
@@ -312,6 +313,7 @@ public final class Device implements AutoCloseable {
             udp.send(ByteBuffer.wrap(out, 0, n), ep);
             peer.lastSentNanos = now;
             peer.txBytes.addAndGet(n);
+            if (len > 0 && peer.firstUnansweredSendNanos == Peer.NEVER) peer.firstUnansweredSendNanos = now;
         } catch (IOException e) {
             Log.debug("UDP send to %s failed: %s", ep, e.getMessage());
         }
@@ -446,6 +448,7 @@ public final class Device implements AutoCloseable {
             peer.endpoint = from;
             peer.lastHandshakeNanos = now;
             peer.lastReceivedNanos = now;
+            peer.firstUnansweredSendNanos = Peer.NEVER;
             peer.rxBytes.addAndGet(len);
             queued = drainQueue(peer);
         }
@@ -509,6 +512,7 @@ public final class Device implements AutoCloseable {
             }
         }
         peer.lastReceivedNanos = now;
+        peer.firstUnansweredSendNanos = Peer.NEVER;
         peer.rxBytes.addAndGet(len);
         for (byte[] p : queued) transmit(peer, sendWith, p, 0, p.length, now);
 
@@ -564,6 +568,15 @@ public final class Device implements AutoCloseable {
                     }
                 } else if (peer.current != null && peer.current.isInitiator()
                         && now - peer.current.createdNanos() >= REKEY_AFTER_TIME) {
+                    initiate = true;
+                } else if (peer.firstUnansweredSendNanos != Peer.NEVER
+                        && now - peer.firstUnansweredSendNanos >= KEEPALIVE_TIMEOUT + REKEY_TIMEOUT) {
+                    // We sent data and heard nothing for 15 s, although the peer sends a keepalive within 10 s of
+                    // receiving data. Our session is probably dead on its side (e.g. the server restarted and lost
+                    // its keys), so start a new handshake instead of waiting up to 2 minutes for the regular rekey.
+                    Log.info("%s: no reply for %ds, starting a new handshake", peer,
+                            TimeUnit.NANOSECONDS.toSeconds(KEEPALIVE_TIMEOUT + REKEY_TIMEOUT));
+                    peer.firstUnansweredSendNanos = Peer.NEVER;
                     initiate = true;
                 }
 

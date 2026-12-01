@@ -76,8 +76,11 @@ public final class Main {
                 server:
                   vpnit peer add <name> [--pubkey KEY] [--endpoint HOST:PORT] [--config FILE]
                                                add a client (live, no restart) and print its invite code
-                  vpnit peer list [--config FILE]
+                  vpnit peer list [--all] [--config FILE]
+                                               --all also shows removed peers (database only)
                   vpnit peer remove <name|public-key> [--config FILE]
+                  vpnit peer import [--config FILE]
+                                               move [Peer] sections from the config into the Database
                                                (--config defaults to /etc/vpnit/server.conf)
 
                 client:
@@ -131,7 +134,7 @@ public final class Main {
     }
 
     private static void up(Path configFile) throws Exception {
-        Tunnel t = Tunnel.start(Config.load(configFile));
+        Tunnel t = Tunnel.start(PeerStore.effective(configFile, Config.load(configFile)));
         Runtime.getRuntime().addShutdownHook(new Thread(t::close, "shutdown"));
         t.awaitStop();
     }
@@ -163,19 +166,22 @@ public final class Main {
     private static void peer(List<String> raw) throws Exception {
         if (raw.isEmpty()) usageExit();
         String sub = raw.removeFirst();
-        Args a = Args.parse(raw);
+        Args a = Args.parse(raw, "all");
         Path file = a.path("config", DEFAULT_SERVER_CONFIG);
-        Config cfg = Config.load(file);
+        Config fileCfg = Config.load(file);
+        PeerStore store = PeerStore.forConfig(file, fileCfg);
+        Config cfg = PeerStore.effective(file, fileCfg); // file peers + database peers
         Path socket = ControlSocket.socketPath(cfg.iface().name());
         switch (sub) {
-            case "add" -> peerAdd(a, file, cfg, socket);
-            case "list" -> peerList(cfg, socket);
-            case "remove", "rm" -> peerRemove(a, file, cfg, socket);
+            case "add" -> peerAdd(a, store, cfg, socket);
+            case "list" -> peerList(a, store, cfg, socket);
+            case "remove", "rm" -> peerRemove(a, file, store, cfg, socket);
+            case "import" -> peerImport(file, fileCfg, store);
             default -> usageExit();
         }
     }
 
-    private static void peerAdd(Args a, Path file, Config cfg, Path socket) throws Exception {
+    private static void peerAdd(Args a, PeerStore store, Config cfg, Path socket) throws Exception {
         if (a.positional().size() != 1) throw new IllegalArgumentException("usage: vpnit peer add <name> [--pubkey KEY]");
         String name = a.positional().getFirst();
         if (!PEER_NAME.matcher(name).matches()) {
@@ -186,7 +192,7 @@ public final class Main {
         if (endpoint == null) {
             throw new IllegalArgumentException("the invite needs the server's public address: add "
                     + "'PublicEndpoint = <elastic-ip>:" + (cfg.iface().listenPort() == 0 ? 51820 : cfg.iface().listenPort())
-                    + "' to [Interface] in " + file + ", or pass --endpoint HOST:PORT");
+                    + "' to [Interface] in the config, or pass --endpoint HOST:PORT");
         }
 
         byte[] privateKey = null;
@@ -201,12 +207,12 @@ public final class Main {
 
         Cidr net = PeerAdmin.network(cfg);
         String host = PeerAdmin.format(PeerAdmin.allocateAddress(cfg));
-        PeerAdmin.appendPeer(file, name, publicKey, host + "/32");
+        store.add(name, publicKey, host + "/32", 0);
 
         String live = tellDaemon(socket, "add-peer " + Keys.encode(publicKey) + " " + host + "/32");
         Invite invite = new Invite(endpoint, Keys.publicKey(cfg.iface().privateKey()), host + "/" + net.prefix(), net, privateKey);
 
-        System.out.println("Added peer " + name + " with address " + host + " (saved to " + file + ")");
+        System.out.println("Added peer " + name + " with address " + host + " (saved to " + store.describe() + ")");
         System.out.println(live);
         System.out.println();
         if (privateKey != null) {
@@ -221,7 +227,7 @@ public final class Main {
         System.out.println("On " + name + "'s machine: run `sudo vpnit ui` and paste it, or `sudo vpnit join <invite>`.");
     }
 
-    private static void peerList(Config cfg, Path socket) {
+    private static void peerList(Args a, PeerStore store, Config cfg, Path socket) throws IOException {
         Map<String, String[]> live = new HashMap<>();
         boolean running = false;
         try {
@@ -244,16 +250,60 @@ public final class Main {
                     f == null ? "-" : f[1], hs, f == null ? "-" : bytes(Long.parseLong(f[3])), f == null ? "-" : bytes(Long.parseLong(f[4])));
         }
         if (cfg.peers().isEmpty()) System.out.println("(no peers yet: vpnit peer add <name>)");
-        if (!running) System.out.println("\n(daemon not reachable at " + socket + ": showing the config only; run as root?)");
+        if (!running) System.out.println("\n(daemon not reachable at " + socket + ": showing stored peers only; run as root?)");
+
+        if (a.options().containsKey("all")) {
+            List<PeerStore.Row> rows = store.rows(true);
+            System.out.println();
+            System.out.println("History (" + store.describe() + "):");
+            String hf = "%-14s %-18s %-22s %-22s%n";
+            System.out.printf(hf, "NAME", "ALLOWED IPS", "ADDED", "REMOVED");
+            for (PeerStore.Row r : rows) {
+                System.out.printf(hf, r.name() == null ? r.publicKey().substring(0, 8) + "…" : r.name(), r.allowedIps(),
+                        r.createdAt() == null ? "-" : r.createdAt(), r.revokedAt() == null ? "-" : r.revokedAt());
+            }
+        }
     }
 
-    private static void peerRemove(Args a, Path file, Config cfg, Path socket) throws Exception {
+    private static void peerRemove(Args a, Path file, PeerStore store, Config cfg, Path socket) throws Exception {
         if (a.positional().size() != 1) throw new IllegalArgumentException("usage: vpnit peer remove <name|public-key>");
         Config.PeerConfig p = PeerAdmin.findPeer(cfg, a.positional().getFirst());
         if (p == null) throw new IllegalArgumentException("no peer named " + a.positional().getFirst());
-        PeerAdmin.removePeer(file, p.publicKey());
-        System.out.println("Removed " + (p.name() != null ? p.name() : Keys.encode(p.publicKey())) + " from " + file);
+        // A peer may live in the database or, from before the switch, as a [Peer] section in the file.
+        String where;
+        if (store.remove(p.publicKey())) {
+            where = store.describe();
+        } else if (PeerAdmin.removePeer(file, p.publicKey())) {
+            where = file.toString();
+        } else {
+            throw new IllegalStateException("peer found but could not be removed");
+        }
+        System.out.println("Removed " + (p.name() != null ? p.name() : Keys.encode(p.publicKey())) + " from " + where);
         System.out.println(tellDaemon(socket, "remove-peer " + Keys.encode(p.publicKey())));
+    }
+
+    /** Moves the config file's [Peer] sections into the database. The running server already knows them. */
+    private static void peerImport(Path file, Config fileCfg, PeerStore store) throws Exception {
+        if (fileCfg.iface().database() == null) {
+            throw new IllegalArgumentException("add 'Database = /var/lib/vpnit/peers.db' to [Interface] in " + file + " first");
+        }
+        if (fileCfg.peers().isEmpty()) {
+            System.out.println("Nothing to import: " + file + " has no [Peer] sections.");
+            return;
+        }
+        int n = 0;
+        for (Config.PeerConfig p : fileCfg.peers()) {
+            if (p.endpoint() != null) {
+                throw new IllegalArgumentException("peer " + (p.name() != null ? p.name() : Keys.shortId(p.publicKey()))
+                        + " has an Endpoint; the database is for server-side peers only, so leave it in the file");
+            }
+            String name = p.name() != null ? p.name() : "peer-" + Keys.shortId(p.publicKey()).replaceAll("[^A-Za-z0-9]", "x");
+            store.add(name, p.publicKey(), PeerStore.cidrs(p), p.persistentKeepalive());
+            PeerAdmin.removePeer(file, p.publicKey()); // one at a time, so a failure part-way loses nothing
+            System.out.println("  imported " + name);
+            n++;
+        }
+        System.out.println("Moved " + n + " peer(s) from " + file + " to " + store.describe() + ". No restart needed.");
     }
 
     /** Sends a command to the running daemon, and describes the outcome for the user. */

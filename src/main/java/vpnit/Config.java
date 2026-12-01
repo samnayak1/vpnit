@@ -21,6 +21,7 @@ import java.util.Locale;
  * MTU = 1420                      # optional
  * Name = vpnit0                   # optional TUN interface name
  * PublicEndpoint = 203.0.113.7:51820  # optional; server only: the address put into invite codes
+ * Database = /var/lib/vpnit/peers.db   # optional; server only: keep peers in SQLite instead of [Peer] sections
  *
  * [Peer]                          # zero or more sections, one per peer
  * Name = alice                    # optional label, used by `vpnit peer`
@@ -32,8 +33,9 @@ import java.util.Locale;
  */
 public record Config(Interface iface, List<PeerConfig> peers) {
 
+    /** @param database path of the SQLite peer database, or null to keep peers in this file */
     public record Interface(byte[] privateKey, List<String> addresses, int listenPort, int mtu, String name,
-                            String publicEndpoint) {}
+                            String publicEndpoint, String database) {}
 
     /** @param name optional label (null if none) */
     public record PeerConfig(byte[] publicKey, List<Cidr> allowedIps, String endpoint, int persistentKeepalive, String name) {
@@ -102,6 +104,7 @@ public record Config(Interface iface, List<PeerConfig> peers) {
         int mtu = 1420;
         String name = "vpnit0";
         String publicEndpoint;
+        String database;
         final List<PeerBuilder> peers = new ArrayList<>();
 
         void set(String key, String v) {
@@ -124,6 +127,10 @@ public record Config(Interface iface, List<PeerConfig> peers) {
                     Main.parseHostPortUnresolved(v);
                     publicEndpoint = v;
                 }
+                case "database" -> {
+                    if (v.isBlank()) throw new IllegalArgumentException("Database needs a file path");
+                    database = v;
+                }
                 default -> throw new IllegalArgumentException("unknown [Interface] key: " + key);
             }
         }
@@ -139,7 +146,7 @@ public record Config(Interface iface, List<PeerConfig> peers) {
                     throw new IllegalArgumentException("[Peer] #" + (i + 1) + ": " + e.getMessage(), e);
                 }
             }
-            return new Config(new Interface(privateKey, List.copyOf(addresses), listenPort, mtu, name, publicEndpoint),
+            return new Config(new Interface(privateKey, List.copyOf(addresses), listenPort, mtu, name, publicEndpoint, database),
                     List.copyOf(ps));
         }
     }
@@ -172,6 +179,11 @@ public record Config(Interface iface, List<PeerConfig> peers) {
             if (publicKey == null) throw new IllegalArgumentException("missing PublicKey");
             return new PeerConfig(publicKey, List.copyOf(allowedIps), endpoint, keepalive, name);
         }
+    }
+
+    /** The same config with a different peer list (used to merge in peers from the database). */
+    public Config withPeers(List<PeerConfig> newPeers) {
+        return new Config(iface, List.copyOf(newPeers));
     }
 
     private static int port(String v) {

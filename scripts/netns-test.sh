@@ -13,7 +13,7 @@
 #   full       A is a full-tunnel client (AllowedIPs 0.0.0.0/0); C plays "the internet" behind B.
 #              A reaches C only through the tunnel; the rules are removed again when A stops.
 #   limited    "full", but vpnit runs with CAP_NET_ADMIN as its only capability (as under systemd)
-#   manage     server starts with no peers; `vpnit peer add` creates an invite; the client sets up and connects
+#   manage     server with a SQLite peer database; `peer import`; `peer add` creates an invite; the client connects
 #              through the `vpnit ui` web API; disconnect/reconnect; `vpnit peer remove` cuts the client off
 #
 # Needs no sudo: it re-runs itself inside an unprivileged user namespace (`unshare -r`), where it is
@@ -244,6 +244,7 @@ AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
 
   # -------------------------------------------------------------------------------------------- manage
   manage)
+    # Peers live in SQLite. One "legacy" [Peer] section starts in the file, to test `peer import`.
     cat >"$WORK/b.conf" <<CONF
 [Interface]
 PrivateKey = $B_PRIV
@@ -251,18 +252,30 @@ Address = 10.99.0.1/24
 ListenPort = 51820
 Name = tunB
 PublicEndpoint = 192.168.77.2:51820
+Database = $WORK/state/peers.db
+
+[Peer]
+Name = legacy
+PublicKey = $C_PUB
+AllowedIPs = 10.99.0.3/32
 CONF
     run b inB up "$WORK/b.conf"
     wait_for_iface inB tunB
     sleep 0.5
     srv() { VPNIT_RUN_DIR="$WORK/run-b" inB "$VPNIT" "$@"; }
 
+    echo "== server: vpnit peer import (file -> SQLite)"
+    srv peer import --config "$WORK/b.conf" | tee "$WORK/import.out"
+    grep -q 'Moved 1 peer' "$WORK/import.out" || fail "import"
+    if grep -q '^\[Peer\]' "$WORK/b.conf"; then fail "[Peer] section still in the file after import"; fi
+    [[ -f "$WORK/state/peers.db" ]] || fail "database file not created"
+
     echo "== server: vpnit peer add alice"
     srv peer add alice --config "$WORK/b.conf" | tee "$WORK/add.out"
     grep -q "no restart needed" "$WORK/add.out" || fail "peer was not added live"
     INVITE=$(grep -o 'vpnit1:[A-Za-z0-9_-]*' "$WORK/add.out")
     [[ -n "$INVITE" ]] || fail "no invite printed"
-    grep -q 'Name = alice' "$WORK/b.conf" || fail "peer not saved to the config"
+    grep -q 'saved to database' "$WORK/add.out" || fail "peer not saved to the database"
 
     echo "== client: vpnit ui"
     run a "" ui --port 7777 --config "$WORK/a.conf"
@@ -287,6 +300,7 @@ CONF
     echo "== server: vpnit peer list"
     srv peer list --config "$WORK/b.conf" | tee "$WORK/list.out"
     grep -Eq '^alice +10\.99\.0\.2 +192\.168\.77\.1:[0-9]+ +[0-9]+s ago' "$WORK/list.out" || fail "alice not listed with a handshake"
+    grep -Eq '^legacy +10\.99\.0\.3 ' "$WORK/list.out" || fail "imported peer missing from the list"
 
     echo "== client: disconnect (interface must disappear), then reconnect"
     uipost http://127.0.0.1:7777/api/disconnect | grep -q '"connected":false' || fail "disconnect"
@@ -298,12 +312,23 @@ CONF
     ping -c 2 -W 2 10.99.0.1 >/dev/null || fail "ping after reconnect"
     echo "   reconnected, ping ok"
 
+    echo "== server restart: peers must come back from the database"
+    pkill -TERM -f 'up .*/b\.conf' || true
+    for _ in $(seq 1 50); do inB ip link show tunB >/dev/null 2>&1 || break; sleep 0.1; done
+    run b inB up "$WORK/b.conf"
+    wait_for_iface inB tunB
+    grep -q '3 peer(s)\|2 peer(s)' "$WORK/b.log" || fail "server did not load peers from the database"
+    ok=0; for _ in $(seq 1 40); do if ping -c 1 -W 1 10.99.0.1 >/dev/null 2>&1; then ok=1; break; fi; done
+    [[ $ok == 1 ]] || fail "client did not reconnect after the server restart"
+    echo "   server reloaded $(grep -o '[0-9] peer(s)' "$WORK/b.log" | tail -1) from config + database; client reconnected"
+
     echo "== server: vpnit peer remove alice"
     srv peer remove alice --config "$WORK/b.conf" | tee "$WORK/rm.out"
     grep -q "no restart needed" "$WORK/rm.out" || fail "peer was not removed live"
     if ping -c 2 -W 1 10.99.0.1 >/dev/null 2>&1; then fail "alice can still reach the server after removal"; fi
     echo "   alice is cut off"
-    if grep -q 'alice' "$WORK/b.conf"; then fail "alice still in the config"; fi
+    srv peer list --all --config "$WORK/b.conf" | tee "$WORK/all.out" | sed -n '/History/,$p'
+    grep -Eq '^alice .*Z +20[0-9]{2}-.*Z' "$WORK/all.out" || fail "history should show alice as removed"
     ;;
 
   *) echo "unknown mode: $MODE"; exit 2 ;;

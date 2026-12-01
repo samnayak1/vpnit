@@ -64,6 +64,8 @@ Receive Init -> Create Session -> peer.next -> Send Response -> Wait for encrypt
     volatile long lastReceivedNanos = NEVER;
     volatile long lastDataReceivedNanos = NEVER;
     volatile long lastHandshakeNanos = NEVER;
+    /** When we first sent data since we last heard from the peer (NEVER if we've heard back). */
+    volatile long firstUnansweredSendNanos = NEVER;
 
     Peer(byte[] publicKey, List<Cidr> allowedIps, InetSocketAddress endpoint, int persistentKeepaliveSeconds) {
         this.publicKey = publicKey.clone();

@@ -6,12 +6,12 @@ ListenPort = 51820
 Name = vpnit0
 # The address clients connect to. Goes into the invite codes printed by `vpnit peer add`.
 PublicEndpoint = <Elastic IP>:51820
+# Keep clients in SQLite instead of [Peer] sections below. Created on the first `vpnit peer add`
+# (mode 0640, same group as this file). The service only reads it, at startup.
+Database = /var/lib/vpnit/peers.db
 
-# No [Peer] sections needed here: add clients with
-#   sudo vpnit peer add <name>
-# which appends a section like this one and applies it to the running server.
-#
-# [Peer]
-# Name = laptop
-# PublicKey = <laptop's public key>
-# AllowedIPs = 10.99.0.2/32
+# Add clients with:
+#   sudo vpnit peer add <name>          (prints an invite code)
+#   sudo vpnit peer list [--all]        (--all includes removed clients, with dates)
+#   sudo vpnit peer remove <name>
+# Already have [Peer] sections from before? `sudo vpnit peer import` moves them into the database.
