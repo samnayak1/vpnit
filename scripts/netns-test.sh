@@ -13,7 +13,8 @@
 #   full       A is a full-tunnel client (AllowedIPs 0.0.0.0/0); C plays "the internet" behind B.
 #              A reaches C only through the tunnel; the rules are removed again when A stops.
 #   limited    "full", but vpnit runs with CAP_NET_ADMIN as its only capability (as under systemd)
-#   manage     server with a SQLite peer database; `peer import`; `peer add` creates an invite; the client connects
+#   manage     SQLite peer database; `peer import`; `peer add` -> invite; client connects via `vpnit ui`; server restart;
+#              admin portal used from a client through the tunnel
 #              through the `vpnit ui` web API; disconnect/reconnect; `vpnit peer remove` cuts the client off
 #
 # Needs no sudo: it re-runs itself inside an unprivileged user namespace (`unshare -r`), where it is
@@ -317,10 +318,38 @@ CONF
     for _ in $(seq 1 50); do inB ip link show tunB >/dev/null 2>&1 || break; sleep 0.1; done
     run b inB up "$WORK/b.conf"
     wait_for_iface inB tunB
-    grep -q '3 peer(s)\|2 peer(s)' "$WORK/b.log" || fail "server did not load peers from the database"
+    # vpnit logs the peer count just after the interface comes up: wait for the line rather than race it.
+    for _ in $(seq 1 50); do grep -q '[0-9] peer(s)' "$WORK/b.log" && break; sleep 0.1; done
+    grep -q '2 peer(s)' "$WORK/b.log" || fail "server did not load its 2 peers (legacy + alice) from the database"
     ok=0; for _ in $(seq 1 40); do if ping -c 1 -W 1 10.99.0.1 >/dev/null 2>&1; then ok=1; break; fi; done
     [[ $ok == 1 ]] || fail "client did not reconnect after the server restart"
     echo "   server reloaded $(grep -o '[0-9] peer(s)' "$WORK/b.log" | tail -1) from config + database; client reconnected"
+
+    echo "== server: vpnit portal --allow alice (listens on the VPN address 10.99.0.1:8080)"
+    # Same runtime directory as the server, so the portal finds its control socket (both use /run/vpnit in production).
+    VPNIT_RUN_DIR="$WORK/run-b" inB "$VPNIT" -v portal --config "$WORK/b.conf" --allow alice >"$WORK/portal.log" 2>&1 &
+    for _ in $(seq 1 100); do grep -q '#t=' "$WORK/portal.log" && break; sleep 0.1; done
+    PTOKEN=$(grep -o '#t=[A-Za-z0-9_-]*' "$WORK/portal.log" | head -1 | cut -c4-)
+    [[ -n "$PTOKEN" ]] || fail "portal did not print its URL"
+    grep -q 'http://10.99.0.1:8080/' "$WORK/portal.log" || fail "portal should listen on the VPN address"
+    portal() { curl -sS -H "X-Vpnit-Token: $PTOKEN" "$@"; }
+    echo "   from alice, through the tunnel:"
+    page=$(curl -sS http://10.99.0.1:8080/)   # not piped into grep -q: that would SIGPIPE curl under pipefail
+    [[ "$page" == *'<title>vpnit portal</title>'* ]] || fail "portal page did not load"
+    echo "   page: ok"
+    portal http://10.99.0.1:8080/api/clients | grep -q '"name":"alice"' || fail "portal list from alice"
+    echo "   list: ok (alice, legacy)"
+    portal -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode name=phone \
+      http://10.99.0.1:8080/api/clients | tee "$WORK/portal-add.json" | grep -q '"invite":"vpnit1:' || fail "portal add: $(cat "$WORK/portal-add.json")"
+    grep -q '"applied":true' "$WORK/portal-add.json" || fail "the running server should pick up the new client live: $(cat "$WORK/portal-add.json")"
+    echo "   add phone: $(grep -o '"address":"[0-9.]*"' "$WORK/portal-add.json"), invite returned, applied live (no restart)"
+    srv peer list --config "$WORK/b.conf" | grep -Eq '^phone +10\.99\.0\.4 ' || fail "CLI should see the client added in the portal"
+    echo "   the CLI sees phone too"
+    code=$(inB curl -sS -o /dev/null -w '%{http_code}' -H "X-Vpnit-Token: $PTOKEN" http://10.99.0.1:8080/api/clients)
+    [[ "$code" == 403 ]] || fail "a request not from alice must be refused (got $code)"
+    echo "   request from another address (the server itself): 403 (good)"
+    if curl -sS -m 2 -o /dev/null http://192.168.77.2:8080/ 2>/dev/null; then fail "portal must not listen on the public address"; fi
+    echo "   not reachable on the server's public address (good)"
 
     echo "== server: vpnit peer remove alice"
     srv peer remove alice --config "$WORK/b.conf" | tee "$WORK/rm.out"

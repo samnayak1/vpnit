@@ -106,7 +106,7 @@ final class SqlitePeerStore implements PeerStore {
             ps.executeUpdate();
         } catch (SQLiteException e) {
             if (e.getResultCode() == SQLiteErrorCode.SQLITE_CONSTRAINT_UNIQUE) {
-                throw new IllegalArgumentException("a peer with that name or public key already exists");
+                throw new IllegalArgumentException("a peer with that name, public key or address already exists; try again");
             }
             throw new IOException("writing " + db + ": " + e.getMessage(), e);
         } catch (SQLException e) {
@@ -178,6 +178,8 @@ final class SqlitePeerStore implements PeerStore {
                     )""");
             st.executeUpdate("CREATE UNIQUE INDEX IF NOT EXISTS peers_active_name ON peers(name) WHERE revoked_at IS NULL");
             st.executeUpdate("CREATE UNIQUE INDEX IF NOT EXISTS peers_active_key ON peers(public_key) WHERE revoked_at IS NULL");
+            // Two admins adding at once (CLI and portal) can't hand out the same address.
+            st.executeUpdate("CREATE UNIQUE INDEX IF NOT EXISTS peers_active_ips ON peers(allowed_ips) WHERE revoked_at IS NULL");
             st.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
         }
     }

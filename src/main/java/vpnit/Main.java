@@ -19,14 +19,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 public final class Main {
     private Main() {}
 
     static final Path DEFAULT_SERVER_CONFIG = Path.of("/etc/vpnit/server.conf");
     static final Path DEFAULT_CLIENT_CONFIG = Path.of("/etc/vpnit/client.conf");
-    private static final Pattern PEER_NAME = Pattern.compile("[A-Za-z0-9._-]{1,32}");
 
     public static void main(String[] argv) throws Exception {
         List<String> args = new ArrayList<>(List.of(argv));
@@ -48,6 +46,7 @@ public final class Main {
                 case "peer" -> peer(args);
                 case "join" -> join(args);
                 case "ui" -> ui(args);
+                case "portal" -> portal(args);
                 case "selftest" -> System.exit(SelfTest.run());
                 case "plain" -> plain(args);
                 default -> usageExit();
@@ -81,6 +80,9 @@ public final class Main {
                   vpnit peer remove <name|public-key> [--config FILE]
                   vpnit peer import [--config FILE]
                                                move [Peer] sections from the config into the Database
+                  vpnit portal [--listen HOST:PORT] [--allow NAME[,NAME]] [--config FILE]
+                                               admin web page: list and add clients. Listens on the VPN
+                                               address (e.g. 10.99.0.1:8080) unless --listen is given
                                                (--config defaults to /etc/vpnit/server.conf)
 
                 client:
@@ -173,84 +175,45 @@ public final class Main {
         Config cfg = PeerStore.effective(file, fileCfg); // file peers + database peers
         Path socket = ControlSocket.socketPath(cfg.iface().name());
         switch (sub) {
-            case "add" -> peerAdd(a, store, cfg, socket);
-            case "list" -> peerList(a, store, cfg, socket);
+            case "add" -> peerAdd(a, file);
+            case "list" -> peerList(a, file, store);
             case "remove", "rm" -> peerRemove(a, file, store, cfg, socket);
             case "import" -> peerImport(file, fileCfg, store);
             default -> usageExit();
         }
     }
 
-    private static void peerAdd(Args a, PeerStore store, Config cfg, Path socket) throws Exception {
+    private static void peerAdd(Args a, Path file) throws Exception {
         if (a.positional().size() != 1) throw new IllegalArgumentException("usage: vpnit peer add <name> [--pubkey KEY]");
-        String name = a.positional().getFirst();
-        if (!PEER_NAME.matcher(name).matches()) {
-            throw new IllegalArgumentException("peer name may only use letters, digits, '.', '_' and '-' (max 32)");
-        }
-        if (PeerAdmin.findPeer(cfg, name) != null) throw new IllegalArgumentException("a peer named " + name + " already exists");
-        String endpoint = a.options().getOrDefault("endpoint", cfg.iface().publicEndpoint());
-        if (endpoint == null) {
-            throw new IllegalArgumentException("the invite needs the server's public address: add "
-                    + "'PublicEndpoint = <elastic-ip>:" + (cfg.iface().listenPort() == 0 ? 51820 : cfg.iface().listenPort())
-                    + "' to [Interface] in the config, or pass --endpoint HOST:PORT");
-        }
-
-        byte[] privateKey = null;
-        byte[] publicKey;
-        if (a.options().containsKey("pubkey")) {
-            publicKey = Keys.decode(a.options().get("pubkey"));
-        } else {
-            privateKey = Keys.generatePrivateKey();
-            publicKey = Keys.publicKey(privateKey);
-        }
-        if (PeerAdmin.findPeer(cfg, Keys.encode(publicKey)) != null) throw new IllegalArgumentException("that public key is already a peer");
-
-        Cidr net = PeerAdmin.network(cfg);
-        String host = PeerAdmin.format(PeerAdmin.allocateAddress(cfg));
-        store.add(name, publicKey, host + "/32", 0);
-
-        String live = tellDaemon(socket, "add-peer " + Keys.encode(publicKey) + " " + host + "/32");
-        Invite invite = new Invite(endpoint, Keys.publicKey(cfg.iface().privateKey()), host + "/" + net.prefix(), net, privateKey);
-
-        System.out.println("Added peer " + name + " with address " + host + " (saved to " + store.describe() + ")");
-        System.out.println(live);
+        ServerAdmin.Added r = ServerAdmin.add(file, a.positional().getFirst(), a.options().get("pubkey"), a.options().get("endpoint"));
+        String name = r.name();
+        System.out.println("Added peer " + name + " with address " + r.address() + " (saved to " + r.savedTo() + ")");
+        System.out.println(r.status());
         System.out.println();
-        if (privateKey != null) {
+        if (r.secretInvite()) {
             System.out.println("Invite code for " + name + ". It contains " + name + "'s private key, so send it privately");
             System.out.println("(not in a public channel), and only once:");
         } else {
             System.out.println("Invite code for " + name + " (no private key inside; " + name + " uses their own key):");
         }
         System.out.println();
-        System.out.println("  " + invite.encode());
+        System.out.println("  " + r.invite().encode());
         System.out.println();
         System.out.println("On " + name + "'s machine: run `sudo vpnit ui` and paste it, or `sudo vpnit join <invite>`.");
     }
 
-    private static void peerList(Args a, PeerStore store, Config cfg, Path socket) throws IOException {
-        Map<String, String[]> live = new HashMap<>();
-        boolean running = false;
-        try {
-            for (String line : ControlSocket.query(socket, "peers").split("\n")) {
-                String[] f = line.split("\t");
-                if (f.length == 5) live.put(f[0], f);
-            }
-            running = true;
-        } catch (IOException e) {
-            // not running, or no permission: show the config only
-        }
+    private static void peerList(Args a, Path file, PeerStore store) throws IOException {
+        ServerAdmin.Listing l = ServerAdmin.list(file);
         String fmt = "%-14s %-16s %-22s %-16s %10s %10s%n";
         System.out.printf(fmt, "NAME", "ADDRESS", "ENDPOINT", "HANDSHAKE", "RECEIVED", "SENT");
-        for (Config.PeerConfig p : cfg.peers()) {
-            String key = Keys.encode(p.publicKey());
-            String[] f = live.get(key);
-            String addr = p.allowedIps().stream().map(Object::toString).map(s -> s.replace("/32", "")).reduce((x, y) -> x + "," + y).orElse("-");
-            String hs = f == null ? "-" : f[2].equals("-1") ? "never" : f[2] + "s ago";
-            System.out.printf(fmt, p.name() == null ? key.substring(0, 8) + "…" : p.name(), addr,
-                    f == null ? "-" : f[1], hs, f == null ? "-" : bytes(Long.parseLong(f[3])), f == null ? "-" : bytes(Long.parseLong(f[4])));
+        for (ServerAdmin.Client c : l.clients()) {
+            Long hs = c.handshakeSecondsAgo();
+            System.out.printf(fmt, c.name(), c.address(), c.endpoint() == null ? "-" : c.endpoint(),
+                    hs == null ? "-" : hs < 0 ? "never" : hs + "s ago",
+                    c.rxBytes() == null ? "-" : bytes(c.rxBytes()), c.txBytes() == null ? "-" : bytes(c.txBytes()));
         }
-        if (cfg.peers().isEmpty()) System.out.println("(no peers yet: vpnit peer add <name>)");
-        if (!running) System.out.println("\n(daemon not reachable at " + socket + ": showing stored peers only; run as root?)");
+        if (l.clients().isEmpty()) System.out.println("(no peers yet: vpnit peer add <name>)");
+        if (!l.serverRunning()) System.out.println("\n(server not reachable: showing stored peers only; is it running, and are you root?)");
 
         if (a.options().containsKey("all")) {
             List<PeerStore.Row> rows = store.rows(true);
@@ -279,7 +242,7 @@ public final class Main {
             throw new IllegalStateException("peer found but could not be removed");
         }
         System.out.println("Removed " + (p.name() != null ? p.name() : Keys.encode(p.publicKey())) + " from " + where);
-        System.out.println(tellDaemon(socket, "remove-peer " + Keys.encode(p.publicKey())));
+        System.out.println(ServerAdmin.tellDaemon(socket, "remove-peer " + Keys.encode(p.publicKey())));
     }
 
     /** Moves the config file's [Peer] sections into the database. The running server already knows them. */
@@ -304,18 +267,6 @@ public final class Main {
             n++;
         }
         System.out.println("Moved " + n + " peer(s) from " + file + " to " + store.describe() + ". No restart needed.");
-    }
-
-    /** Sends a command to the running daemon, and describes the outcome for the user. */
-    private static String tellDaemon(Path socket, String command) {
-        try {
-            String reply = ControlSocket.query(socket, command).trim();
-            return reply.equals("ok")
-                    ? "Applied to the running server: no restart needed."
-                    : "Saved, but the running server refused it (" + reply + "); restart the service to apply.";
-        } catch (IOException e) {
-            return "The server isn't running (or isn't reachable at " + socket + "): it takes effect at the next start.";
-        }
     }
 
     private static String bytes(long b) {
@@ -350,6 +301,25 @@ public final class Main {
         System.out.println();
         System.out.println("  Open that link in your browser (it includes a one-time access token).");
         System.out.println("  Press Ctrl+C to stop; this also disconnects the VPN.");
+        System.out.println();
+        server.awaitStop();
+    }
+
+    private static void portal(List<String> raw) throws Exception {
+        Args a = Args.parse(raw);
+        List<String> allow = a.options().containsKey("allow")
+                ? List.of(a.options().get("allow").split(",")).stream().map(String::strip).filter(x -> !x.isEmpty()).toList()
+                : List.of();
+        PortalServer server = PortalServer.start(a.path("config", DEFAULT_SERVER_CONFIG), a.options().get("listen"), allow);
+        Runtime.getRuntime().addShutdownHook(new Thread(server::close, "shutdown"));
+        System.out.println();
+        System.out.println("  vpnit portal is running at:  " + server.url());
+        System.out.println();
+        System.out.println("  Open it in a browser on a machine connected to this VPN (the link includes a one-time token).");
+        System.out.println(allow.isEmpty()
+                ? "  Any VPN client with the link can use it; restrict it with --allow <client-name>."
+                : "  Only these clients may use it: " + String.join(", ", allow));
+        System.out.println("  Press Ctrl+C to stop.");
         System.out.println();
         server.awaitStop();
     }

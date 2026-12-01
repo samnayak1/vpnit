@@ -190,8 +190,17 @@ class DeviceTest {
         int port = serverPort();
         server.close(); // the server forgets every session, as after a restart
         FakeTun newServerTun = new FakeTun();
-        Device restarted = start(serverPriv, newServerTun,
-                DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", port)),
+        // Closing a channel while the old udp-reader is blocked in receive() frees the port a moment later.
+        DatagramChannel sameAddress = null;
+        for (int i = 0; sameAddress == null; i++) {
+            try {
+                sameAddress = DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", port));
+            } catch (java.net.BindException e) {
+                if (i > 100) throw e;
+                Thread.sleep(20);
+            }
+        }
+        Device restarted = start(serverPriv, newServerTun, sameAddress,
                 new Config.PeerConfig(clientPub, List.of(Cidr.parse("10.99.0.1/32")), null, 0));
 
         // The client still has a valid-looking session and keeps using it: the new server drops these.

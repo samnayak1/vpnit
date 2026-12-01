@@ -15,3 +15,7 @@ Database = /var/lib/vpnit/peers.db
 #   sudo vpnit peer list [--all]        (--all includes removed clients, with dates)
 #   sudo vpnit peer remove <name>
 # Already have [Peer] sections from before? `sudo vpnit peer import` moves them into the database.
+#
+# Or from a browser on a machine connected to the VPN:
+#   sudo vpnit portal --allow <your-client-name>    (listens on http://10.99.0.1:8080, prints a link with a token)
+# scripts/server-setup.sh opens port 8080 on the VPN interface only (--portal-port to change, 0 to close).

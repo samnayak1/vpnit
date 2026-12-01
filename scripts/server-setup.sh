@@ -12,6 +12,7 @@
 #   --subnet CIDR        VPN subnet to NAT (default 10.99.0.0/24)
 #   --tun NAME           vpnit interface name (default vpnit0)
 #   --port PORT          vpnit UDP port (default 51820)
+#   --portal-port PORT   TCP port of `vpnit portal`, allowed only from the VPN interface (default 8080; 0 = none)
 #   --ssh-from CIDR      only allow SSH from here (default: from anywhere; restrict it in the security group too)
 #   --allow-tcp PORTS    extra TCP ports to open, comma separated (e.g. 80,443)
 #   --allow-udp PORTS    extra UDP ports to open
@@ -22,19 +23,20 @@
 # serial console available. Undo: sudo nft delete table inet vpnit
 set -euo pipefail
 
-WAN="" SUBNET=10.99.0.0/24 TUN=vpnit0 PORT=51820 SSH_FROM="" ALLOW_TCP="" ALLOW_UDP="" C2C=1 DRY=0
+WAN="" SUBNET=10.99.0.0/24 TUN=vpnit0 PORT=51820 PORTAL=8080 SSH_FROM="" ALLOW_TCP="" ALLOW_UDP="" C2C=1 DRY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --wan) WAN=$2; shift 2 ;;
     --subnet) SUBNET=$2; shift 2 ;;
     --tun) TUN=$2; shift 2 ;;
     --port) PORT=$2; shift 2 ;;
+    --portal-port) PORTAL=$2; shift 2 ;;
     --ssh-from) SSH_FROM=$2; shift 2 ;;
     --allow-tcp) ALLOW_TCP=$2; shift 2 ;;
     --allow-udp) ALLOW_UDP=$2; shift 2 ;;
     --no-client-to-client) C2C=0; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -48,6 +50,7 @@ fi
 ssh_rule="tcp dport 22 accept"
 [[ -n "$SSH_FROM" ]] && ssh_rule="ip saddr $SSH_FROM tcp dport 22 accept"
 extra_rules=""
+[[ "$PORTAL" != 0 ]] && extra_rules+="        iifname \"$TUN\" tcp dport $PORTAL accept   # vpnit portal: VPN clients only, never the internet"$'\n'
 [[ -n "$ALLOW_TCP" ]] && extra_rules+="        tcp dport { $ALLOW_TCP } accept"$'\n'
 [[ -n "$ALLOW_UDP" ]] && extra_rules+="        udp dport { $ALLOW_UDP } accept"$'\n'
 c2c_rule="iifname \"$TUN\" oifname \"$TUN\" accept      # client <-> client through the server"

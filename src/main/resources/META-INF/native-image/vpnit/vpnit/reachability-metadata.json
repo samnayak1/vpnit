@@ -296,6 +296,9 @@
       "glob": "org/sqlite/native/Linux/x86_64/libsqlitejdbc.so"
     },
     {
+      "glob": "vpnit/portal/index.html"
+    },
+    {
       "glob": "vpnit/ui/index.html"
     }
   ],
@@ -320,8 +323,8 @@
           "void*"
         ],
         "options": {
-          "captureCallState": true,
-          "firstVariadicArg": 2
+          "firstVariadicArg": 2,
+          "captureCallState": true
         }
       },
       {

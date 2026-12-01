@@ -346,7 +346,7 @@ final class UiServer implements AutoCloseable {
     // Plumbing
     // =====================================================================================================
 
-    private static Map<String, String> parseForm(InputStream in) throws IOException {
+    static Map<String, String> parseForm(InputStream in) throws IOException {
         byte[] body = in.readNBytes(MAX_BODY + 1);
         if (body.length > MAX_BODY) throw new IOException("request too large");
         Map<String, String> m = new HashMap<>();
@@ -372,11 +372,11 @@ final class UiServer implements AutoCloseable {
         return pageBytes;
     }
 
-    private static void send(HttpExchange ex, int code, String type, String body) throws IOException {
+    static void send(HttpExchange ex, int code, String type, String body) throws IOException {
         send(ex, code, type, body.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void send(HttpExchange ex, int code, String type, byte[] body) throws IOException {
+    static void send(HttpExchange ex, int code, String type, byte[] body) throws IOException {
         ex.getResponseHeaders().set("Content-Type", type);
         ex.sendResponseHeaders(code, body.length);
         try (OutputStream out = ex.getResponseBody()) {
@@ -384,7 +384,7 @@ final class UiServer implements AutoCloseable {
         }
     }
 
-    private static void sendJson(HttpExchange ex, int code, String json) throws IOException {
+    static void sendJson(HttpExchange ex, int code, String json) throws IOException {
         send(ex, code, "application/json", json);
     }
 }
