@@ -3,8 +3,7 @@
 This sets up one EC2 instance as a vpnit server and your laptop as a full-tunnel client:
 all of the laptop's traffic leaves through the instance's Elastic IP.
 
-> vpnit is a learning project and hasn't been audited. In particular it has no handshake-flood (DoS)
-> protection yet: every handshake message costs the server a Diffie-Hellman computation.
+
 
 ## 0. Build the native binary (on your machine)
 

@@ -83,6 +83,7 @@ Receive Init -> Create Session -> peer.next -> Send Response -> Wait for encrypt
         return allowedIps;
     }
 
+    //conntrack only has a ttl so we need to keep alive seconds
     int persistentKeepaliveSeconds() {
         return persistentKeepaliveSeconds;
     }

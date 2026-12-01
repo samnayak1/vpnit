@@ -29,9 +29,17 @@ public final class ReplayWindow {
         if (!canAccept(counter)) return false;
         if (counter > highest) {
             // Slide forward: clear the ring words between the old highest and the new one.
+            //Why divide by 64? each bitmap word stores 64 counters
+            /*
+            Counter 0-63     -> word 0
+            Counter 64-127   -> word 1
+            Counter 128-191  -> word 2
+            
+            */
             long oldWord = highest >>> 6;
             long newWord = counter >>> 6;
             long toClear = Math.min(newWord - oldWord, WORDS);
+            //Clearing old words
             for (long i = 1; i <= toClear; i++) {
                 ring[(int) ((oldWord + i) & (WORDS - 1))] = 0;
             }
@@ -40,7 +48,7 @@ public final class ReplayWindow {
         ring[wordIndex(counter)] |= bit(counter);
         return true;
     }
-
+//(counter / 64) % 32
     private static int wordIndex(long counter) {
         return (int) ((counter >>> 6) & (WORDS - 1));
     }
