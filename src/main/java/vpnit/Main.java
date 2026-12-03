@@ -2,7 +2,7 @@ package vpnit;
 
 import vpnit.crypto.Keys;
 import vpnit.engine.PlainTunnel;
-import vpnit.proto.Cidr;
+
 import vpnit.sys.NetConfig;
 import vpnit.sys.TunDevice;
 
