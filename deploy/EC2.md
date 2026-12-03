@@ -8,7 +8,7 @@ the internet from the server's static IP.
 | Placeholder | Meaning | Example |
 |---|---|---|
 | `SERVER` | the instance's static IP (section 3) | `203.0.113.7` |
-| `KEY` | your Lightsail SSH private key (`.pem`) on the client machine | `~/vpn-key.pem` |
+| `KEY` | your Lightsail SSH private key (`.pem`) on the client machine | `~/lightsail-key.pem` |
 | `MYIP` | your own public IP, for SSH access | `198.51.100.23` |
 | `<wan-iface>` | the server's internet interface, from `ip route show default` | usually `ens5` |
 | `<name>` | a client's name in vpnit | `laptop` |
