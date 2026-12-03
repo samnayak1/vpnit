@@ -4,6 +4,16 @@ A small userspace VPN for Linux, written in Java to learn how VPNs work. It crea
 Foreign Function & Memory API, authenticates peers with a Noise IK handshake, and sends traffic encrypted with
 ChaCha20-Poly1305 over UDP.
 
+## In action
+
+The client's web page (`vpnit ui`), connected with all traffic going through the server:
+
+![vpnit ui, connected](docs/ui.png)
+
+A browser on the client loading a website through the tunnel, served as if from the server's address
+(the page's video and creator details are blurred):
+
+![Browsing through vpnit](docs/tiktok-through-vpnit.png)
 
 ## Setup
 
