@@ -49,20 +49,16 @@ class PeerAdminTest {
     }
 
     @Test
-    void appendAndRemoveKeepOtherContentAndPermissions(@TempDir Path dir) throws Exception {
+    void removingAnOldPeerSectionKeepsOtherContentAndPermissions(@TempDir Path dir) throws Exception {
+        // Old-style server config with [Peer] sections (what `vpnit peer import` and `peer remove` clean up).
         Path f = dir.resolve("server.conf");
         byte[] a = Keys.publicKey(Keys.generatePrivateKey());
         byte[] b = Keys.publicKey(Keys.generatePrivateKey());
-        Files.writeString(f, serverConf(peer("alice", a, "10.99.0.2")));
+        Files.writeString(f, serverConf(peer("alice", a, "10.99.0.2") + peer("bob", b, "10.99.0.3")));
         Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("rw-r-----"));
 
-        PeerAdmin.appendPeer(f, "bob", b, "10.99.0.3/32");
-        Config cfg = Config.load(f);
-        assertEquals(2, cfg.peers().size());
-        assertEquals("bob", cfg.peers().get(1).name());
-        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(f)), "mode kept");
-
         assertTrue(PeerAdmin.removePeer(f, a));
+        Config cfg;
         String text = Files.readString(f);
         assertTrue(text.startsWith("# my server"), "comments outside the removed section survive:\n" + text);
         cfg = Config.parse(text);

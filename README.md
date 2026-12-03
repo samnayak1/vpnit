@@ -36,7 +36,8 @@ sudo ./vpnit up /etc/vpnit/server.conf
 sudo ./vpnit peer add laptop          # prints an invite code; send it to the client privately
 ```
 
-`sudo ./vpnit peer list` shows the clients, and `sudo ./vpnit peer remove laptop` removes one.
+`sudo ./vpnit peer list` shows the clients, and `sudo ./vpnit peer remove laptop` removes one. Clients are kept in a
+SQLite database, `/var/lib/vpnit/server.db` (named after the config file), not in `server.conf`.
 
 ### 3. Client
 

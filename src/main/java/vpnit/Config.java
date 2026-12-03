@@ -21,9 +21,10 @@ import java.util.Locale;
  * MTU = 1420                      # optional
  * Name = vpnit0                   # optional TUN interface name
  * PublicEndpoint = 203.0.113.7:51820  # optional; server only: the address put into invite codes
- * Database = /var/lib/vpnit/peers.db   # optional; server only: keep peers in SQLite instead of [Peer] sections
+ * Database = /var/lib/vpnit/server.db  # optional; where `vpnit peer add` keeps peers (SQLite). Default:
+ *                                     # /var/lib/vpnit/<config file name>.db
  *
- * [Peer]                          # zero or more sections, one per peer
+ * [Peer]                          # a client's config has one (its server); servers keep peers in the database
  * Name = alice                    # optional label, used by `vpnit peer`
  * PublicKey = &lt;base64&gt;
  * AllowedIPs = 10.99.0.2/32       # inner IPs this peer may use / that are routed to it
@@ -33,7 +34,7 @@ import java.util.Locale;
  */
 public record Config(Interface iface, List<PeerConfig> peers) {
 
-    /** @param database path of the SQLite peer database, or null to keep peers in this file */
+    /** @param database path of the SQLite peer database, or null for the default (see PeerStore.databasePath) */
     public record Interface(byte[] privateKey, List<String> addresses, int listenPort, int mtu, String name,
                             String publicEndpoint, String database) {}
 

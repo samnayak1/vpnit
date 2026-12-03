@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Server-side peer management on the config file: picking a free address, appending a [Peer] section, removing one.
- * The running daemon is told separately over the control socket (see {@link Main}).
+ * Helpers for server-side peer management: picking a free address, finding a peer, and removing an old [Peer] section
+ * from a config file (peers themselves are stored in SQLite, see {@link PeerStore}).
  */
 final class PeerAdmin {
     private PeerAdmin() {}
@@ -70,21 +70,6 @@ final class PeerAdmin {
             if (nameOrKey.equals(p.name()) || nameOrKey.equals(Keys.encode(p.publicKey()))) return p;
         }
         return null;
-    }
-
-    /** Appends a [Peer] section to the config file. */
-    static void appendPeer(Path configFile, String name, byte[] publicKey, String allowedIps) throws IOException {
-        String text = Files.readString(configFile);
-        if (!text.endsWith("\n")) text += "\n";
-        text += """
-
-                [Peer]
-                Name = %s
-                PublicKey = %s
-                AllowedIPs = %s
-                """.formatted(name, Keys.encode(publicKey), allowedIps);
-        Config.parse(text); // never write a file the daemon couldn't load
-        writeAtomically(configFile, text);
     }
 
     /** Removes the [Peer] section with this public key. Returns false if there was none. */

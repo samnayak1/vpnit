@@ -110,14 +110,31 @@ class SqlitePeerStoreTest {
     }
 
     @Test
-    void withoutDatabaseTheFileIsTheStore() throws Exception {
+    void defaultDatabaseIsNamedAfterTheConfigInTheStateDirectory() throws Exception {
         Path conf = dir.resolve("server.conf");
         Files.writeString(conf, "[Interface]\nPrivateKey = " + Keys.encode(Keys.generatePrivateKey()) + "\nAddress = 10.99.0.1/24\n");
-        PeerStore store = PeerStore.forConfig(conf, Config.load(conf));
-        assertInstanceOf(PeerStore.FilePeerStore.class, store);
-        store.add("alice", alice, "10.99.0.2/32", 0);
-        assertTrue(Files.readString(conf).contains("Name = alice"));
-        assertTrue(store.remove(alice));
-        assertFalse(Files.readString(conf).contains("alice"));
+        Path db = PeerStore.databasePath(conf, Config.load(conf));
+        assertEquals(PeerStore.stateDir().resolve("server.db"), db, "no Database line: <state dir>/server.db");
+        assertInstanceOf(SqlitePeerStore.class, PeerStore.forConfig(conf, Config.load(conf)), "SQLite is always the store");
+    }
+
+    @Test
+    void clientConfigsWithoutADatabaseStillWork() throws Exception {
+        // A client's config has its server as a [Peer] and no database: `up` must not need one.
+        Path conf = dir.resolve("client.conf");
+        Files.writeString(conf, """
+                [Interface]
+                PrivateKey = %s
+                Address = 10.99.0.2/24
+                Database = no-such-dir/client.db
+
+                [Peer]
+                PublicKey = %s
+                AllowedIPs = 10.99.0.0/24
+                Endpoint = 203.0.113.7:51820
+                """.formatted(Keys.encode(Keys.generatePrivateKey()), Keys.encode(bob)));
+        Config eff = PeerStore.effective(conf, Config.load(conf));
+        assertEquals(1, eff.peers().size());
+        assertFalse(Files.exists(dir.resolve("no-such-dir")), "reading never creates the database");
     }
 }

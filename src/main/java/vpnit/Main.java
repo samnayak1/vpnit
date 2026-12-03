@@ -76,14 +76,15 @@ public final class Main {
                   vpnit peer add <name> [--pubkey KEY] [--endpoint HOST:PORT] [--config FILE]
                                                add a client (live, no restart) and print its invite code
                   vpnit peer list [--all] [--config FILE]
-                                               --all also shows removed peers (database only)
+                                               --all also shows removed peers
                   vpnit peer remove <name|public-key> [--config FILE]
                   vpnit peer import [--config FILE]
-                                               move [Peer] sections from the config into the Database
+                                               move old [Peer] sections from the config into the database
                   vpnit portal [--listen HOST:PORT] [--allow NAME[,NAME]] [--config FILE]
                                                admin web page: list and add clients. Listens on the VPN
                                                address (e.g. 10.99.0.1:8080) unless --listen is given
-                                               (--config defaults to /etc/vpnit/server.conf)
+                                               (--config defaults to /etc/vpnit/server.conf; peers are kept
+                                               in /var/lib/vpnit/<config name>.db unless Database = is set)
 
                 client:
                   vpnit ui [--port 7777] [--config FILE]
@@ -247,9 +248,6 @@ public final class Main {
 
     /** Moves the config file's [Peer] sections into the database. The running server already knows them. */
     private static void peerImport(Path file, Config fileCfg, PeerStore store) throws Exception {
-        if (fileCfg.iface().database() == null) {
-            throw new IllegalArgumentException("add 'Database = /var/lib/vpnit/peers.db' to [Interface] in " + file + " first");
-        }
         if (fileCfg.peers().isEmpty()) {
             System.out.println("Nothing to import: " + file + " has no [Peer] sections.");
             return;

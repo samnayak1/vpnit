@@ -44,6 +44,7 @@ if [[ -z "${VPNIT_IN_NS:-}" ]]; then
 fi
 
 WORK="$(mktemp -d)"
+export VPNIT_STATE_DIR="$WORK/state"   # peer databases go here instead of /var/lib/vpnit
 PIDS=()
 cleanup() {
   # SIGTERM everything in our PID namespace except ourselves, so vpnit runs its shutdown hooks (and a tracing agent,
@@ -245,7 +246,8 @@ AllowedIPs = 10.99.0.3/32" >"$WORK/b.conf"
 
   # -------------------------------------------------------------------------------------------- manage
   manage)
-    # Peers live in SQLite. One "legacy" [Peer] section starts in the file, to test `peer import`.
+    # No Database line: peers go to the default database, $VPNIT_STATE_DIR/b.db (normally /var/lib/vpnit/<name>.db).
+    # One "legacy" [Peer] section starts in the file, to test `peer import`.
     cat >"$WORK/b.conf" <<CONF
 [Interface]
 PrivateKey = $B_PRIV
@@ -253,7 +255,6 @@ Address = 10.99.0.1/24
 ListenPort = 51820
 Name = tunB
 PublicEndpoint = 192.168.77.2:51820
-Database = $WORK/state/peers.db
 
 [Peer]
 Name = legacy
@@ -269,7 +270,7 @@ CONF
     srv peer import --config "$WORK/b.conf" | tee "$WORK/import.out"
     grep -q 'Moved 1 peer' "$WORK/import.out" || fail "import"
     if grep -q '^\[Peer\]' "$WORK/b.conf"; then fail "[Peer] section still in the file after import"; fi
-    [[ -f "$WORK/state/peers.db" ]] || fail "database file not created"
+    [[ -f "$WORK/state/b.db" ]] || fail "default database $WORK/state/b.db not created"
 
     echo "== server: vpnit peer add alice"
     srv peer add alice --config "$WORK/b.conf" | tee "$WORK/add.out"

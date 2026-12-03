@@ -22,6 +22,9 @@ For Graviton, build on an arm64 machine. native-image needs ~2 GB of RAM, more t
 
 ## 1. Launch the instance (AWS console)
 
+Cheaper alternative: a **Lightsail** instance (~$5/month with the static IP and data included). See
+[section 8](#8-cheaper-alternative-lightsail), then continue from step 2.
+
 | Setting           | Value                                                                    |
 |-------------------|--------------------------------------------------------------------------|
 | AMI               | Ubuntu Server 24.04 LTS, x86_64                                           |
@@ -81,7 +84,8 @@ Add your laptop as a client:
 sudo vpnit peer add laptop
 ```
 
-This picks the next free address (10.99.0.2), saves the peer to `server.conf`, applies it to the running server
+This picks the next free address (10.99.0.2), saves the peer in the SQLite database `/var/lib/vpnit/server.db`
+(created on the first `peer add`; `server.conf` itself never gets `[Peer]` sections), applies it to the running server
 without a restart, and prints an **invite code** (`vpnit1:...`). The invite contains the laptop's new private key,
 so copy it to the laptop privately: over your SSH session, not a chat channel. `sudo vpnit peer list` shows all
 clients and their last handshake. `sudo vpnit peer remove laptop` cuts one off immediately.
@@ -140,3 +144,85 @@ sudo systemctl disable --now vpnit@server vpnit-firewall
 ```
 
 Then in the console: terminate the instance, and **release the Elastic IP** (it keeps billing after the instance is gone).
+
+## 8. Cheaper alternative: Lightsail
+
+Lightsail is AWS's simplified VPS service. Its monthly bundles include the public IPv4 address, the disk and a data
+allowance. That makes it cheaper than EC2 for one small server, where the IPv4 address alone costs about as much as
+the instance. The binary, scripts and steps 2–7 are the same; only creating the machine and its firewall differ.
+
+**Rough cost (check the current Lightsail pricing page):**
+
+| | Lightsail $5 plan | EC2 t3a.nano |
+|---|---|---|
+| Instance | 2 vCPU, 512 MB RAM | 2 vCPU, 512 MB RAM |
+| Public IPv4 / static IP | included | ~$3.60 extra |
+| Disk | 20 GB SSD included | 8 GB gp3, ~$0.65 extra |
+| Data transfer | ~1 TB/month included | 100 GB/month free, then ~$0.09/GB |
+| **Total** | **≈ $5/month** | **≈ $7.70/month** |
+
+512 MB is plenty: vpnit's native binary uses about 30 MB. Don't build the native image *on* this machine, though;
+build it on your own computer (step 0) and copy it.
+
+### 8.1 Create the instance
+
+In the Lightsail console, **Create instance**:
+
+| Setting | Value |
+|---|---|
+| Region / zone | Where you want your traffic to appear from |
+| Platform / blueprint | Linux/Unix → **OS Only** → **Ubuntu 24.04 LTS** |
+| SSH key | the default Lightsail key, or upload your own public key |
+| Network type | **Dual-stack** (IPv4 + IPv6). Not "IPv6-only": many networks you'll connect from have no IPv6 |
+| Plan | the **$5** dual-stack plan (512 MB) |
+| Name | e.g. `vpnit` |
+
+Lightsail instances are x86_64, so the binary from step 0 runs as-is.
+
+### 8.2 Attach a static IP
+
+**Networking → Create static IP**, attach it to the instance. This is your server's public address: use it
+wherever this guide says *Elastic IP* (`EIP=...` in step 2, `PublicEndpoint` in step 3).
+
+A static IP is free while it's attached to a running instance, but **billed when it isn't attached**. Release it when you
+delete the instance.
+
+### 8.3 Firewall (instead of a security group)
+
+Open the instance → **Networking** tab → **IPv4 Firewall**. Lightsail starts with SSH (22) and HTTP (80) open to everyone.
+Change it to:
+
+| Application | Protocol | Port | Source |
+|---|---|---|---|
+| SSH | TCP | 22 | **Restrict to IP address**: your own IP |
+| Custom | **UDP** | **51820** | Any IPv4 address |
+
+Delete the **HTTP 80** rule. Under **IPv6 Firewall**, delete everything except UDP 51820 (or keep SSH limited to your
+IPv6 address if you have one). **Don't** open 8080: the admin portal (`vpnit portal`) is reached through the VPN,
+never from the internet.
+
+As on EC2, this firewall sits in front of the machine and nftables (step 3) is a second one on it.
+
+### 8.4 Continue with steps 2–4
+
+Everything from step 2 on works the same, with the static IP as the address. Things to note:
+
+- **Network interface:** run `ip route show default` and pass the interface it names to `server-setup.sh --wan`.
+  It's usually `ens5`, but check rather than assume: a wrong name means NAT never matches and clients get no internet.
+- **Lockout recovery** is easier than on EC2: Lightsail's **Connect using SSH** button opens a browser terminal that
+  doesn't depend on your SSH firewall rule. Still keep a second session open while you apply the nftables rules.
+- **Source/destination check** doesn't exist on Lightsail, and isn't needed: the server NATs.
+
+### 8.5 Data allowance
+
+The included allowance covers a lot, but count it the way Lightsail does. As far as I know Lightsail counts traffic in
+**both directions** against it (check the current pricing page). With a full tunnel, every byte you download passes the
+server twice: in from the website and out to you. So about **1 TB of allowance ≈ 500 GB of your browsing**. Beyond it,
+Lightsail charges per GB. The instance's **Metrics** tab shows how much you've used.
+
+### 8.6 Troubleshooting and tear down
+
+- **No handshake:** check the Lightsail **IPv4 Firewall** has UDP 51820 (instead of the security group in section 5),
+  then the rest of the troubleshooting table applies.
+- **Tear down:** `sudo systemctl disable --now vpnit@server vpnit-firewall`, then in the console **delete the
+  instance**, and under **Networking** **release the static IP**, so it stops billing.
