@@ -1,68 +1,157 @@
-# Deploying vpnit on EC2
+# Deploying vpnit on AWS Lightsail (Amazon Linux 2023, x86_64)
 
-This sets up one EC2 instance as a vpnit server and your laptop as a full-tunnel client:
-all of the laptop's traffic leaves through the instance's Elastic IP.
+This sets up a Lightsail instance as a vpnit server, and a Linux or WSL2 machine as a client whose traffic leaves
+the internet from the server's static IP.
 
+**Placeholders** used below. Set the first three once in each terminal you use, and the commands then work as written:
 
-
-## 0. Build the native binary (on your machine)
-
-```sh
-JAVA_HOME=~/.local/graalvm mvn -Pnative package      # -> target/vpnit-native, ~16 MB
-target/vpnit-native selftest
-objdump -T target/vpnit-native | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1
-```
-
-The binary links against glibc dynamically and needs a glibc at least as new as the last line above. Built on
-Ubuntu 24.04 it printed `GLIBC_2.34`, so it runs on Ubuntu 22.04+, Debian 12+ and Amazon Linux 2023 (glibc 2.34).
-Re-check after upgrading GraalVM or the build machine. This guide uses Ubuntu 24.04 commands (`apt`).
-
-**CPU architecture must match.** A binary built on x86_64 runs on `t3`/`t3a` instances, not on Graviton (`t4g`).
-For Graviton, build on an arm64 machine. native-image needs ~2 GB of RAM, more than a t4g.micro has.
-
-## 1. Launch the instance (AWS console)
-
-Cheaper alternative: a **Lightsail** instance (~$5/month with the static IP and data included). See
-[section 8](#8-cheaper-alternative-lightsail), then continue from step 2.
-
-| Setting           | Value                                                                    |
-|-------------------|--------------------------------------------------------------------------|
-| AMI               | Ubuntu Server 24.04 LTS, x86_64                                           |
-| Type              | `t3.micro` (vpnit uses ~30 MB; the instance has 1 GB)                     |
-| Key pair          | yours, for SSH                                                           |
-| Security group    | inbound **UDP 51820 from 0.0.0.0/0** (and `::/0` if you use IPv6); inbound **TCP 22 from your IP only** |
-| Elastic IP        | allocate one and associate it, so the endpoint never changes             |
-| Source/dest check | leave **enabled**: the server NATs, so its outgoing packets carry its own IP |
-
-The security group is a firewall in front of the instance; nftables (step 3) is a second one on it. Traffic must
-pass both.
-
-## 2. Copy the files
+| Placeholder | Meaning | Example |
+|---|---|---|
+| `SERVER` | the instance's static IP (section 3) | `203.0.113.7` |
+| `KEY` | your Lightsail SSH private key (`.pem`) on the client machine | `~/vpn-key.pem` |
+| `MYIP` | your own public IP, for SSH access | `198.51.100.23` |
+| `<wan-iface>` | the server's internet interface, from `ip route show default` | usually `ens5` |
+| `<name>` | a client's name in vpnit | `laptop` |
 
 ```sh
-EIP=<your Elastic IP>
-ssh ubuntu@$EIP 'mkdir -p ~/vpnit/target'
-scp target/vpnit-native ubuntu@$EIP:~/vpnit/target/
-scp -r deploy scripts ubuntu@$EIP:~/vpnit/
+SERVER=<static-ip>
+KEY=~/<your-key>.pem
+MYIP=$(curl -4 -s https://ifconfig.me)      # run this with the VPN off
 ```
 
-## 3. Install and configure the server (on the instance)
+---
+
+## 1. Build the binary (on your own machine)
+
+```sh
+cd ~/tun-tap
+JAVA_HOME=~/.local/graalvm mvn -Pnative package      # -> target/vpnit-native (~22 MB)
+target/vpnit-native selftest                         # must print "selftest OK"
+file target/vpnit-native                             # must say x86-64
+objdump -T target/vpnit-native | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1   # must be GLIBC_2.34 or lower
+```
+
+Amazon Linux 2023 has glibc 2.34. A binary built on Ubuntu 24.04 needs exactly that, so it runs. Re-check that line
+after upgrading GraalVM or your build machine. Don't build on the instance: native-image needs about 2 GB of RAM.
+
+## 2. Create the instance (Lightsail console)
+
+**Create instance**:
+
+| Setting | Value |
+|---|---|
+| Region / zone | where you want your traffic to appear from |
+| Platform / blueprint | Linux/Unix → **OS Only** → **Amazon Linux 2023** |
+| SSH key pair | download the region's default key, or create one and download its `.pem` |
+| Network type | **Dual-stack** (not "IPv6-only": many networks you connect from have no IPv6) |
+| Plan | the **$5** dual-stack plan (512 MB RAM, 2 vCPU, 20 GB SSD) |
+| Name | e.g. `vpnit` |
+
+512 MB is plenty for vpnit (about 30 MB), but not for `dnf` without a swap file (section 6).
+
+**Store the key safely.** SSH refuses a key that others can read (`UNPROTECTED PRIVATE KEY FILE` / `bad permissions`):
+
+```sh
+mv ~/Downloads/<your-key>.pem ~/       # in WSL: keep it on the Linux side (~), not under /mnt/c, where chmod has no effect
+chmod 400 $KEY
+```
+
+## 3. Attach a static IP
+
+**Networking → Create static IP**, attach it to the instance. This is `SERVER`: clients connect to it, and websites
+see it as your address once the full tunnel is on.
+
+It's free while attached to a running instance and **billed when it isn't**, so release it when you delete the instance.
+
+## 4. Lightsail firewall
+
+Instance → **Networking** tab → **Firewall rules**. Make it exactly:
+
+| Application | Protocol | Port | Allowed inbound traffic |
+|---|---|---|---|
+| SSH | TCP | 22 | **Restrict to IP address**: `MYIP`, and keep **Lightsail browser SSH** ticked |
+| Custom | **UDP** | **51820** | Any IPv4 address |
+
+- **Delete the HTTP (80) rule** Lightsail adds by default, and any IPv6 rules other than UDP 51820.
+- **Keep "Lightsail browser SSH" ticked.** The console's **Connect using SSH** button is your way back in if anything
+  goes wrong, and it works even when your own IP changes.
+- **Don't open 8080.** The admin portal is reached through the VPN, never from the internet.
+
+If your home IP changes later, SSH stops working until you update `MYIP` in this rule. The VPN itself isn't affected.
+
+## 5. First login
+
+```sh
+ssh -i $KEY ec2-user@$SERVER
+```
+
+On Amazon Linux the user is **`ec2-user`** (not `ubuntu`). Answer `yes` to the host-key question the first time. Then check:
+
+```sh
+cat /etc/os-release | head -2      # NAME="Amazon Linux", VERSION="2023"
+uname -m                           # x86_64
+```
+
+## 6. Add a swap file (before using dnf)
+
+On 512 MB, `dnf` runs out of memory while loading package lists and the kernel kills it (it just prints `Killed`).
+A swap file fixes that. On the server:
+
+```sh
+sudo fallocate -l 1G /swapfile             # or: sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap defaults 0 0' | sudo tee -a /etc/fstab
+free -m                                    # "Swap:" should show ~1023
+```
+
+Keep it: vpnit doesn't need it, but updates do.
+
+## 7. Copy the files (on your own machine)
+
+```sh
+cd ~/tun-tap
+ssh -i $KEY ec2-user@$SERVER 'mkdir -p ~/vpnit/target'
+scp -i $KEY target/vpnit-native ec2-user@$SERVER:~/vpnit/target/
+scp -i $KEY -r deploy scripts ec2-user@$SERVER:~/vpnit/
+```
+
+## 8. Install (on the server)
 
 ```sh
 cd ~/vpnit
-sudo apt-get update && sudo apt-get install -y nftables
-sudo scripts/install.sh                                   # binary, systemd units, user "vpnit"
-
-ip route show default                                     # note the interface after "dev" (usually ens5)
-sudo scripts/server-setup.sh --wan ens5 --tun vpnit0 --ssh-from <your-ip>/32 --dry-run   # read it first
-sudo scripts/server-setup.sh --wan ens5 --tun vpnit0 --ssh-from <your-ip>/32
-sudo systemctl enable vpnit-firewall                      # reload the firewall at boot
+sudo dnf install -y nftables
+command -v nft                     # must print /usr/sbin/nft (the firewall service expects that path)
+sudo scripts/install.sh            # binary -> /usr/local/bin/vpnit, systemd units, system user "vpnit"
 ```
 
-**Open a second SSH session now and check it works** before closing the first one. If you get locked out, use
-EC2 Instance Connect / Serial Console, or temporarily detach the instance's security group SSH rule and fix it.
+If `sudo vpnit ...` ever says `command not found`, your sudo doesn't search `/usr/local/bin`: use
+`sudo /usr/local/bin/vpnit ...` instead.
 
-Create the server config. It starts with no peers: you add clients with `vpnit peer add` afterwards.
+## 9. Firewall, forwarding and NAT (on the server)
+
+```sh
+ip route show default              # the word after "dev" is <wan-iface>, e.g. ens5
+sudo scripts/server-setup.sh --wan <wan-iface> --tun vpnit0 --dry-run     # read what it will do
+sudo scripts/server-setup.sh --wan <wan-iface> --tun vpnit0
+sudo systemctl enable vpnit-firewall                                      # reload the rules at every boot
+```
+
+This turns on IP forwarding, turns off ICMP redirects, and loads an nftables table `inet vpnit` with:
+- an input firewall: SSH, UDP 51820, and the portal port (8080) **only from the VPN interface**
+- forwarding for VPN clients
+- masquerading NAT, so client traffic leaves as `SERVER`
+- TCP MSS clamping
+
+**Don't pass `--ssh-from` on Lightsail.** It would drop Lightsail browser SSH, which comes from AWS addresses.
+SSH is already restricted by the Lightsail firewall in section 4, which knows about browser SSH.
+
+**Before closing your session**, open a second terminal and check you can still log in:
+`ssh -i $KEY ec2-user@$SERVER`. If you're locked out, use **Connect using SSH** in the console and run
+`sudo nft delete table inet vpnit`.
+
+## 10. Server config and service (on the server)
 
 ```sh
 sudo tee /etc/vpnit/server.conf >/dev/null <<EOF
@@ -71,158 +160,142 @@ PrivateKey = $(vpnit genkey)
 Address = 10.99.0.1/24
 ListenPort = 51820
 Name = vpnit0
-PublicEndpoint = <Elastic IP>:51820
+PublicEndpoint = <static-ip>:51820
 EOF
+sudo sed -i "s/<static-ip>/$(curl -4 -s https://ifconfig.me)/" /etc/vpnit/server.conf   # fill in the static IP
 sudo chgrp vpnit /etc/vpnit/server.conf && sudo chmod 0640 /etc/vpnit/server.conf
+grep PublicEndpoint /etc/vpnit/server.conf    # must show SERVER:51820
+
 sudo systemctl enable --now vpnit@server
+sudo vpnit status                             # interface vpnit0, listening port 51820
+```
+
+- **`PrivateKey`** is the server's identity. It never leaves this file (root:vpnit, 0640). If it leaks, generate a new one
+  and give every client a new invite.
+- **Clients** are stored in SQLite, `/var/lib/vpnit/server.db`, created on the first `peer add`. `server.conf` has no
+  `[Peer]` sections.
+- The service runs as the unprivileged user `vpnit`, with only the `CAP_NET_ADMIN` capability.
+
+## 11. Add a client (on the server)
+
+```sh
+sudo vpnit peer add <name>
+```
+
+This picks the next free address (`10.99.0.2`, then `.3`, ...), saves the client, applies it to the running server
+without a restart, and prints an **invite code** (`vpnit1:...`). The invite contains the client's private key, so
+copy it from your SSH window and send it privately, once.
+
+| Task | Command |
+|---|---|
+| List clients, last handshake, traffic | `sudo vpnit peer list` |
+| History, including removed clients | `sudo vpnit peer list --all` |
+| Remove a client (cut off immediately) | `sudo vpnit peer remove <name>` |
+| Client keeps its own key | client: "Generate my key" in `vpnit ui`; server: `sudo vpnit peer add <name> --pubkey <KEY>` |
+| Web admin page | `sudo vpnit portal --allow <your-client-name>` (section 13) |
+
+## 12. Connect the client (on your own machine: Linux or WSL2)
+
+```sh
+cd ~/tun-tap
+sudo target/vpnit-native ui
+```
+
+Open the printed `http://localhost:7777/#t=...` link. Paste the invite, choose **Only the VPN network**, **Save**, **Connect**.
+When the page shows a recent handshake:
+
+```sh
+ping 10.99.0.1                     # the server's VPN address
+```
+
+Then switch to **All my traffic**, connect again, and check:
+
+```sh
+curl -4 https://ifconfig.me ; echo    # must print SERVER: your traffic leaves from the server
+ip route get 1.1.1.1                  # must say "dev vpnit0 table 51820"
+sudo target/vpnit-native status       # "latest handshake: N seconds ago", counters growing
+```
+
+**DNS:** send lookups through the tunnel too, or they can leak to (or be blocked by) your local network:
+
+```sh
+sudo resolvectl dns vpnit0 1.1.1.1 && sudo resolvectl domain vpnit0 '~.'
+```
+
+Without `resolvectl`, put `nameserver 1.1.1.1` in `/etc/resolv.conf`.
+
+Without a browser: `sudo target/vpnit-native join '<invite>' --full`, then `sudo target/vpnit-native up /etc/vpnit/client.conf`.
+
+### WSL2: only WSL's traffic is tunnelled
+
+A vpnit client in WSL2 tunnels **WSL's own traffic, not Windows'**. A browser on Windows still uses your home connection.
+To browse through the VPN, run the browser inside WSL (WSL2 shows it as a normal window):
+
+```sh
+cd /tmp
+wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt install -y ./google-chrome-stable_current_amd64.deb
+google-chrome https://ifconfig.me &       # should show SERVER
+```
+
+WSL2 sits behind Windows' NAT. That's fine: the client's `PersistentKeepalive = 25` keeps the mapping open.
+
+## 13. Admin portal (optional)
+
+On the server, with the VPN up:
+
+```sh
+sudo vpnit portal --allow <your-client-name>
+```
+
+It listens on `http://10.99.0.1:8080`, reachable only through the VPN, and prints a link with a one-time token. Open
+that link in a browser on a connected client (in WSL2: the Chrome inside WSL). It lists clients and adds new ones,
+showing each invite once. `--allow` limits it to your own client; the token changes on every start. Stop it with Ctrl+C.
+
+## 14. Updating vpnit
+
+On your machine: rebuild (section 1) and copy the binary (section 7). Then on the server:
+
+```sh
+cd ~/vpnit && sudo scripts/install.sh && sudo systemctl restart vpnit@server
 sudo vpnit status
 ```
 
-Add your laptop as a client:
+Clients reconnect on their own: within about 15 seconds of sending traffic (an idle client at its next 2-minute rekey).
 
-```sh
-sudo vpnit peer add laptop
-```
+## 15. Troubleshooting
 
-This picks the next free address (10.99.0.2), saves the peer in the SQLite database `/var/lib/vpnit/server.db`
-(created on the first `peer add`; `server.conf` itself never gets `[Peer]` sections), applies it to the running server
-without a restart, and prints an **invite code** (`vpnit1:...`). The invite contains the laptop's new private key,
-so copy it to the laptop privately: over your SSH session, not a chat channel. `sudo vpnit peer list` shows all
-clients and their last handshake. `sudo vpnit peer remove laptop` cuts one off immediately.
-
-## 4. Connect the client (laptop)
-
-```sh
-sudo target/vpnit-native ui          # or: sudo ./vpnit ui
-```
-
-Open the printed `http://localhost:7777/#t=...` link. In WSL2, the Windows browser can open it directly. Paste
-the invite, pick **Only the VPN network** for a first test, **Save**, then **Connect**. The page should show a
-recent handshake. Switch to **All my traffic** once that works.
-
-Without a browser:
-
-```sh
-sudo target/vpnit-native join '<invite>'          # add --full for all traffic
-sudo target/vpnit-native up /etc/vpnit/client.conf
-```
-
-Check it in another terminal:
-
-```sh
-ping 10.99.0.1                       # the server's tunnel address
-curl -4 https://ifconfig.me          # with "All my traffic": should print the Elastic IP
-```
-
-DNS isn't changed by vpnit. With a full tunnel your DNS queries go through the tunnel to whatever resolver you
-already use. To pick one explicitly: `sudo resolvectl dns vpnit0 1.1.1.1 && sudo resolvectl domain vpnit0 '~.'`
-
-**WSL2 note:** a client in WSL2 only tunnels WSL's own traffic, not Windows'. WSL2 sits behind Windows' NAT,
-which is fine: `PersistentKeepalive` keeps that mapping open.
-
-## 5. Troubleshooting
-
-| Symptom | Likely cause / check |
+| Symptom | Cause / fix |
 |---|---|
-| No handshake ("Connecting…" in the UI, `never` in `vpnit status`) | Security group lacks UDP 51820; `sudo nft list table inet vpnit`; wrong public key or Endpoint; `journalctl -u vpnit@server` with `-v` added to ExecStart |
-| Handshake OK, can ping 10.99.0.1, no internet | `sysctl net.ipv4.ip_forward` must be 1; `--wan` interface name wrong (masquerade never matches); check `sudo conntrack -L -s 10.99.0.2` |
-| Small pages load, big downloads hang | MTU/MSS: check the MSS clamp rules exist; try `MTU = 1380` on both sides |
-| Works, then stops after minutes idle | Client needs `PersistentKeepalive = 25` |
-| Client loses the network entirely when it stops | Shouldn't happen (rules are removed on exit). If vpnit was SIGKILLed: `sudo ip rule del pref 32760; sudo ip rule del pref 32761; sudo ip rule del pref 32762` |
+| `UNPROTECTED PRIVATE KEY FILE`, `bad permissions` | `chmod 400 $KEY`. In WSL, move the key off `/mnt/c` to `~` first |
+| `Permission denied (publickey)` with a fine key | Wrong user (`ec2-user` on Amazon Linux) or wrong key for this instance's region |
+| SSH times out | `MYIP` in the Lightsail SSH rule is out of date; update it, or use browser SSH |
+| `dnf` prints `Killed` | Out of memory: add the swap file (section 6) |
+| `nft not found` | `sudo dnf install -y nftables` |
+| `sudo: vpnit: command not found` | Use `sudo /usr/local/bin/vpnit ...` |
+| Service won't start | `sudo journalctl -u vpnit@server -n 50` |
+| No handshake ("Connecting…", `never` in status) | Lightsail firewall has no UDP 51820 rule; `sudo nft list table inet vpnit`; wrong `PublicEndpoint` in `server.conf` (re-create the invite after fixing it) |
+| Handshake OK, `ping 10.99.0.1` works, no internet | `--wan` was the wrong interface: re-run `server-setup.sh` with the name from `ip route show default`; check `sysctl net.ipv4.ip_forward` is 1 |
+| `ifconfig.me` shows your home IP | The client is on "Only the VPN network": choose **All my traffic** and connect again |
+| Websites work in WSL but not in the Windows browser | Expected: WSL2 only tunnels WSL. Use a browser inside WSL (section 12) |
+| Small pages load, big downloads hang | MTU: add `MTU = 1380` to `[Interface]` on both server and client |
+| Stops working after a few idle minutes | The client config needs `PersistentKeepalive = 25` (invites include it) |
+| Client machine has no network after vpnit was killed | `sudo ip rule del pref 32760; sudo ip rule del pref 32761; sudo ip rule del pref 32762` |
 
-## 6. Cost (check current AWS pricing; these are rough us-east-1 figures)
+## 16. Cost and data
 
-- t3.micro on-demand: about $7–8/month (may be free-tier eligible for new accounts).
-- Public IPv4 address (Elastic IP), in use or not: about $3.60/month.
-- Data transfer **out** to the internet: first 100 GB/month free, then about $0.09/GB. With a full tunnel, everything
-  you download is also uploaded by the server to you, so this is the cost that grows with use.
+Rough figures; check the Lightsail pricing page.
 
-## 7. Tear down
+- **About $5/month** for the $5 plan, including the static IP while attached, a 20 GB disk and a data allowance of
+  around 1 TB/month.
+- As far as I know Lightsail counts traffic **in both directions** against the allowance. With **All my traffic**,
+  every byte you download passes the server twice (in from the website, out to you), so roughly **500 GB of your
+  browsing**. Video adds up quickly. The instance's **Metrics** tab shows usage, and data beyond the allowance is billed per GB.
+
+## 17. Tear down
 
 ```sh
 sudo systemctl disable --now vpnit@server vpnit-firewall
 ```
 
-Then in the console: terminate the instance, and **release the Elastic IP** (it keeps billing after the instance is gone).
-
-## 8. Cheaper alternative: Lightsail
-
-Lightsail is AWS's simplified VPS service. Its monthly bundles include the public IPv4 address, the disk and a data
-allowance. That makes it cheaper than EC2 for one small server, where the IPv4 address alone costs about as much as
-the instance. The binary, scripts and steps 2–7 are the same; only creating the machine and its firewall differ.
-
-**Rough cost (check the current Lightsail pricing page):**
-
-| | Lightsail $5 plan | EC2 t3a.nano |
-|---|---|---|
-| Instance | 2 vCPU, 512 MB RAM | 2 vCPU, 512 MB RAM |
-| Public IPv4 / static IP | included | ~$3.60 extra |
-| Disk | 20 GB SSD included | 8 GB gp3, ~$0.65 extra |
-| Data transfer | ~1 TB/month included | 100 GB/month free, then ~$0.09/GB |
-| **Total** | **≈ $5/month** | **≈ $7.70/month** |
-
-512 MB is plenty: vpnit's native binary uses about 30 MB. Don't build the native image *on* this machine, though;
-build it on your own computer (step 0) and copy it.
-
-### 8.1 Create the instance
-
-In the Lightsail console, **Create instance**:
-
-| Setting | Value |
-|---|---|
-| Region / zone | Where you want your traffic to appear from |
-| Platform / blueprint | Linux/Unix → **OS Only** → **Ubuntu 24.04 LTS** |
-| SSH key | the default Lightsail key, or upload your own public key |
-| Network type | **Dual-stack** (IPv4 + IPv6). Not "IPv6-only": many networks you'll connect from have no IPv6 |
-| Plan | the **$5** dual-stack plan (512 MB) |
-| Name | e.g. `vpnit` |
-
-Lightsail instances are x86_64, so the binary from step 0 runs as-is.
-
-### 8.2 Attach a static IP
-
-**Networking → Create static IP**, attach it to the instance. This is your server's public address: use it
-wherever this guide says *Elastic IP* (`EIP=...` in step 2, `PublicEndpoint` in step 3).
-
-A static IP is free while it's attached to a running instance, but **billed when it isn't attached**. Release it when you
-delete the instance.
-
-### 8.3 Firewall (instead of a security group)
-
-Open the instance → **Networking** tab → **IPv4 Firewall**. Lightsail starts with SSH (22) and HTTP (80) open to everyone.
-Change it to:
-
-| Application | Protocol | Port | Source |
-|---|---|---|---|
-| SSH | TCP | 22 | **Restrict to IP address**: your own IP |
-| Custom | **UDP** | **51820** | Any IPv4 address |
-
-Delete the **HTTP 80** rule. Under **IPv6 Firewall**, delete everything except UDP 51820 (or keep SSH limited to your
-IPv6 address if you have one). **Don't** open 8080: the admin portal (`vpnit portal`) is reached through the VPN,
-never from the internet.
-
-As on EC2, this firewall sits in front of the machine and nftables (step 3) is a second one on it.
-
-### 8.4 Continue with steps 2–4
-
-Everything from step 2 on works the same, with the static IP as the address. Things to note:
-
-- **Network interface:** run `ip route show default` and pass the interface it names to `server-setup.sh --wan`.
-  It's usually `ens5`, but check rather than assume: a wrong name means NAT never matches and clients get no internet.
-- **Lockout recovery** is easier than on EC2: Lightsail's **Connect using SSH** button opens a browser terminal that
-  doesn't depend on your SSH firewall rule. Still keep a second session open while you apply the nftables rules.
-- **Source/destination check** doesn't exist on Lightsail, and isn't needed: the server NATs.
-
-### 8.5 Data allowance
-
-The included allowance covers a lot, but count it the way Lightsail does. As far as I know Lightsail counts traffic in
-**both directions** against it (check the current pricing page). With a full tunnel, every byte you download passes the
-server twice: in from the website and out to you. So about **1 TB of allowance ≈ 500 GB of your browsing**. Beyond it,
-Lightsail charges per GB. The instance's **Metrics** tab shows how much you've used.
-
-### 8.6 Troubleshooting and tear down
-
-- **No handshake:** check the Lightsail **IPv4 Firewall** has UDP 51820 (instead of the security group in section 5),
-  then the rest of the troubleshooting table applies.
-- **Tear down:** `sudo systemctl disable --now vpnit@server vpnit-firewall`, then in the console **delete the
-  instance**, and under **Networking** **release the static IP**, so it stops billing.
+Then in the Lightsail console: **delete the instance**, and under **Networking** **release the static IP**, or it keeps billing.
