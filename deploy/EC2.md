@@ -3,6 +3,21 @@
 This sets up a Lightsail instance as a vpnit server, and a Linux or WSL2 machine as a client whose traffic leaves
 the internet from the server's static IP.
 
+**Shortcut:** after creating the instance, static IP and firewall by hand (sections 2 to 4), `scripts/deploy.sh` runs
+the rest from your own machine over SSH:
+
+```sh
+scripts/deploy.sh config        # once: static IP, key path, optional domain (saved in .deploy.env, not committed)
+scripts/deploy.sh build         # section 1
+scripts/deploy.sh setup         # sections 6 to 10: swap, nftables, install, firewall/NAT, server.conf, start
+scripts/deploy.sh add laptop    # section 11: prints the invite
+scripts/deploy.sh update --build    # section 15: rebuild, copy, restart
+scripts/deploy.sh web           # section 14, after DNS and the Cognito user pool exist
+scripts/deploy.sh approve <email> / revoke <email> / list / status / logs web / ssh
+```
+
+`scripts/deploy.sh help` lists everything. The sections below explain what each step does, for doing it by hand.
+
 **Placeholders** used below. Set the first three once in each terminal you use, and the commands then work as written:
 
 | Placeholder | Meaning | Example |
@@ -456,15 +471,7 @@ Clients reconnect on their own: within about 15 seconds of sending traffic (an i
 | Stops working after a few idle minutes | The client config needs `PersistentKeepalive = 25` (invites include it) |
 | Client machine has no network after vpnit was killed | `sudo ip rule del pref 32760; sudo ip rule del pref 32761; sudo ip rule del pref 32762` |
 
-## 17. Cost and data
 
-Rough figures; check the Lightsail pricing page.
-
-- **About $5/month** for the $5 plan, including the static IP while attached, a 20 GB disk and a data allowance of
-  around 1 TB/month.
-- As far as I know Lightsail counts traffic **in both directions** against the allowance. With **All my traffic**,
-  every byte you download passes the server twice (in from the website, out to you), so roughly **500 GB of your
-  browsing**. Video adds up quickly. The instance's **Metrics** tab shows usage, and data beyond the allowance is billed per GB.
 
 ## 18. Tear down
 

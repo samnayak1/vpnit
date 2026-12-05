@@ -7,3 +7,5 @@ target/
 .idea/
 .vscode/
 *.iml
+# scripts/deploy.sh settings (server IP, key path)
+.deploy.env
