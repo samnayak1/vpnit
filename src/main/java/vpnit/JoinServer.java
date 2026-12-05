@@ -363,57 +363,77 @@ final class JoinServer implements AutoCloseable {
     /** The home page for visitors who aren't signed in: what vpnit is, how joining works, and the sign-in button. */
     private String landing() {
         return """
-                <section class="hero">
-                  <h1>A small, private VPN</h1>
-                  <p class="lead">Connect your devices to one server you can trust. With the full tunnel on, websites see the
-                     server's address instead of yours, and everything between you and the server is encrypted.</p>
-                  <div class="actions">
-                    <a class="button" href="/login">Sign in or create an account</a>
-                    <a class="button ghost" href="#how">How it works</a>
+                <section class="card hero">
+                  <div class="hero-text">
+                    <p class="eyebrow">Invite only · up to %1$d devices each</p>
+                    <h1>vpnit, a small private VPN:<br><em>your traffic leaves from our server</em></h1>
+                    <p><strong>Browse from somewhere else.</strong> Websites see the server's address instead of yours,
+                       and everything between you and the server is encrypted.</p>
+                    <div class="chips">
+                      <div class="chip"><b>ChaCha20</b><span>on every packet</span></div>
+                      <div class="chip"><b>%1$d</b><span>devices per person</span></div>
+                      <div class="chip"><b>0</b><span>private keys kept here</span></div>
+                    </div>
+                  </div>
+                  <div class="hero-actions">
+                    <a class="button mint big" href="/login">Sign in<small>or create an account</small></a>
+                    <a class="button yellow big" href="#how">How it works<small>four short steps</small></a>
                   </div>
                 </section>
 
                 <section class="grid3">
-                  <div class="card"><h2>Modern encryption</h2>
+                  <div class="card feature"><span class="badge b1">%2$s</span><p class="tag">Encryption</p><h2>Modern and fast</h2>
                     <p>A Noise handshake with Curve25519 keys and ChaCha20 Poly1305 for every packet: the same building
                        blocks WireGuard uses.</p></div>
-                  <div class="card"><h2>Your key stays with you</h2>
+                  <div class="card feature"><span class="badge b2">%3$s</span><p class="tag">Keys</p><h2>Yours stays with you</h2>
                     <p>Each device makes its own key pair. Only the public half is ever sent here, so this site never
                        holds anything that could unlock your traffic.</p></div>
-                  <div class="card"><h2>You choose the route</h2>
+                  <div class="card feature"><span class="badge b3">%4$s</span><p class="tag">Routing</p><h2>You choose the route</h2>
                     <p>Send all your traffic through the VPN, or only traffic for the VPN network. Switch any time
                        from the app on your device.</p></div>
                 </section>
 
-                <section class="card" id="how">
-                  <h2>How it works</h2>
-                  <ol class="steps big">
-                    <li><strong>Create an account.</strong> Sign up with your email address and confirm it.</li>
-                    <li><strong>Get approved.</strong> The administrator approves new accounts by hand.</li>
-                    <li><strong>Add your devices.</strong> On each device, run <code>sudo vpnit ui</code>, click
-                        <strong>Generate my key</strong> and paste the key here. You can add up to %d devices.</li>
-                    <li><strong>Connect.</strong> Paste the invite this site gives you into <code>vpnit ui</code>, then
-                        click <strong>Connect</strong>.</li>
-                  </ol>
+                <section id="how" class="section">
+                  <h2 class="title">How it <em>works</em></h2>
+                  <div class="grid4">
+                    <div class="card step"><span class="num">01</span><h3>Create an account</h3>
+                      <p>Sign up with your email address and confirm it.</p></div>
+                    <div class="card step"><span class="num">02</span><h3>Get approved</h3>
+                      <p>The administrator approves new accounts by hand.</p></div>
+                    <div class="card step"><span class="num">03</span><h3>Add your devices</h3>
+                      <p>Run <code>sudo vpnit ui</code>, click <strong>Generate my key</strong> and paste the key here.</p></div>
+                    <div class="card step"><span class="num">04</span><h3>Connect</h3>
+                      <p>Paste the invite this site gives you into <code>vpnit ui</code> and click <strong>Connect</strong>.</p></div>
+                  </div>
                 </section>
 
-                <section class="card">
-                  <h2>Good to know</h2>
-                  <dl class="faq">
-                    <dt>Which devices work?</dt>
-                    <dd>Linux, including WSL2 on Windows. With WSL2, only programs running inside WSL use the VPN.</dd>
-                    <dt>What does this site keep?</dt>
-                    <dd>Your email address, and for each device its name, public key, VPN address and when it was added.</dd>
-                    <dt>Can I remove a device?</dt>
-                    <dd>Yes. Sign in and click <strong>Remove</strong> next to it. It is cut off at once.</dd>
-                  </dl>
+                <section class="section">
+                  <h2 class="title">Good to <em>know</em></h2>
+                  <div class="card">
+                    <dl class="faq">
+                      <dt>Which devices work?</dt>
+                      <dd>Linux, including WSL2 on Windows. With WSL2, only programs running inside WSL use the VPN.</dd>
+                      <dt>What does this site keep?</dt>
+                      <dd>Your email address, and for each device its name, public key, VPN address and when it was added.</dd>
+                      <dt>Can I remove a device?</dt>
+                      <dd>Yes. Sign in and click <strong>Remove</strong> next to it. It is cut off at once.</dd>
+                    </dl>
+                  </div>
                 </section>
 
-                <section class="cta">
-                  <a class="button" href="/login">Sign in or create an account</a>
+                <section class="card closing">
+                  <h2 class="title">Ready when <em>you are</em></h2>
+                  <div class="actions">
+                    <a class="button mint" href="/login">Sign in or create an account</a>
+                  </div>
                 </section>
-                """.formatted(cfg.maxDevices());
+                """.formatted(cfg.maxDevices(), ICON_LOCK, ICON_KEY, ICON_ROUTE);
     }
+
+    // Small inline icons (no images, so the strict Content-Security-Policy stays as it is).
+    private static final String ICON_LOCK = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/></svg>";
+    private static final String ICON_KEY = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"12\" r=\"4\"/><path d=\"M12 12h9M18 12v3M21 12v2\"/></svg>";
+    private static final String ICON_ROUTE = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"18\" r=\"2\"/><circle cx=\"18\" cy=\"6\" r=\"2\"/><path d=\"M8 18h6a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h6\"/></svg>";
 
     private String pending(Session s) {
         return userBar(s) + """
@@ -503,47 +523,87 @@ final class JoinServer implements AutoCloseable {
                 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>%s · vpnit</title>
                 <style>
-                  :root { --bg:#f4f6f8; --card:#fff; --fg:#18222c; --muted:#5d6b78; --line:#d4dbe2; --accent:#0d7a6b; --accent-fg:#fff; --bad:#c62828; --field:#fff;
+                  :root { --ink:#1c1b18; --paper:#f7f1e3; --paper2:#efe7d3; --muted:#5f5a4e; --mint:#63e0b8; --yellow:#f7c948;
+                          --amber:#8f6200; --bad:#b3261e; --night:#0b2730;
+                          --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
                           --mono: ui-monospace, Menlo, Consolas, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; }
-                  @media (prefers-color-scheme: dark) { :root { --bg:#0f1418; --card:#182027; --fg:#e3e9ee; --muted:#97a5b2; --line:#2f3b46;
-                          --accent:#3cc4ad; --accent-fg:#062520; --bad:#ff6b6b; --field:#10171c; color-scheme: dark; } }
                   * { box-sizing: border-box; }
-                  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 var(--sans); }
-                  main { max-width: 880px; margin: 0 auto; padding: 28px 16px 64px; display: grid; gap: 18px; }
-                  header { font: 700 22px var(--mono); } header small { font: 400 13px var(--sans); color: var(--muted); margin-left: 8px; }
-                  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; display:grid; gap:12px; min-width:0; align-content:start; }
-                  .card.ok { border-color: var(--accent); }
-                  h2 { margin:0; font-size:17px; } p { margin:0; } .muted { color:var(--muted); font-size:13px; font-weight:400; }
+                  html { background: var(--night); }
+                  body { margin:0; min-height:100vh; color:var(--ink); font:15px/1.55 var(--sans);
+                         background:
+                           radial-gradient(60%% 45%% at 50%% 0%%, rgba(120,200,190,.55), transparent 70%%),
+                           radial-gradient(40%% 35%% at 15%% 60%%, rgba(40,110,110,.45), transparent 70%%),
+                           radial-gradient(45%% 40%% at 90%% 85%%, rgba(30,80,100,.5), transparent 70%%),
+                           linear-gradient(180deg, #24525a 0%%, #12343d 45%%, var(--night) 100%%); background-attachment: fixed; }
+                  .top { max-width: 1040px; margin: 0 auto; padding: 18px 20px 0; display:flex; justify-content:space-between; align-items:center; }
+                  .brand { font: 800 24px var(--sans); color:#fff; text-decoration:none; letter-spacing:-0.02em; }
+                  .brand span { color: var(--mint); }
+                  .top a.button { box-shadow: 2px 2px 0 var(--ink); padding: 7px 14px; font-size:14px; }
+                  main { max-width: 1040px; margin: 0 auto; padding: 22px 20px 48px; display: grid; gap: 22px; }
+                  .card { background:var(--paper); border:2px solid var(--ink); border-radius:16px; padding:22px; display:grid; gap:12px;
+                          min-width:0; align-content:start; box-shadow: 4px 4px 0 var(--ink); }
+                  .card.ok { background: #e6f8ee; }
+                  h1, h2, h3 { margin:0; } h2 { font-size:18px; } h3 { font-size:16px; } p { margin:0; }
+                  .muted { color:var(--muted); font-size:13px; font-weight:400; }
                   code, .m { font-family: var(--mono); font-size: 13px; }
-                  .steps { margin:0; padding-left: 20px; display:grid; gap:4px; }
-                  a.button, button { display:inline-block; justify-self:start; font:600 14px var(--sans); padding:10px 18px; border-radius:8px;
-                          background:var(--accent); color:var(--accent-fg); border:1px solid var(--accent); text-decoration:none; cursor:pointer; }
-                  button.link { background:none; border:none; color:var(--accent); padding:0; font-weight:600; }
-                  .userbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px; }
-                  .userbar form { margin:0; }
-                  .form { display:grid; gap:12px; } label { display:grid; gap:5px; font-weight:600; font-size:14px; }
-                  input { font: 14px var(--sans); padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--field); color:var(--fg); width:100%%; }
+                  em { font-style: italic; color: var(--amber); }
+                  .steps { margin:0; padding-left: 20px; display:grid; gap:6px; }
+                  a.button, button { display:inline-grid; justify-self:start; align-content:center; text-align:center; font:700 15px var(--sans);
+                          padding:11px 20px; border-radius:12px; background:var(--mint); color:var(--ink); border:2px solid var(--ink);
+                          box-shadow: 3px 3px 0 var(--ink); text-decoration:none; cursor:pointer; }
+                  a.button:active, button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+                  a.button.yellow { background: var(--yellow); } a.button.paper { background: var(--paper); }
+                  a.button.big { font-size:18px; padding:14px 20px; width:100%%; }
+                  a.button small { display:block; font-size:12px; font-weight:600; opacity:.75; }
+                  button.link { background:none; border:none; box-shadow:none; color:var(--amber); padding:0; font-weight:700; }
+                  .userbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px; color:#fff; }
+                  .userbar form { margin:0; } .userbar button.link { color: var(--yellow); }
+                  .form { display:grid; gap:12px; } label { display:grid; gap:5px; font-weight:700; font-size:14px; }
+                  input { font: 14px var(--sans); padding:10px 12px; border-radius:10px; border:2px solid var(--ink); background:#fffdf7; color:var(--ink); width:100%%; }
                   .tablewrap { overflow-x:auto; } table { border-collapse:collapse; width:100%%; font-size:14px; }
-                  th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
-                  th { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+                  th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid #d8ceb6; white-space:nowrap; }
+                  th { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
                   td form { margin:0; }
-                  .invite { font: 13px/1.5 var(--mono); background:var(--field); border:1px solid var(--line); border-radius:8px; padding:10px; overflow-wrap:anywhere; user-select:all; }
-                  .banner.err { border:1px solid var(--bad); color:var(--bad); border-radius:10px; padding:12px 14px; }
-                  a { color: var(--accent); }
-                  .hero { padding: 28px 4px 8px; display:grid; gap:14px; }
-                  .hero h1 { margin:0; font-size: clamp(28px, 6vw, 40px); line-height:1.15; letter-spacing:-0.01em; }
-                  .lead { font-size:17px; color:var(--muted); max-width: 60ch; }
-                  .actions { display:flex; gap:12px; flex-wrap:wrap; }
-                  a.button.ghost { background:none; color:var(--accent); }
-                  .grid3 { display:grid; gap:18px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-                  .steps.big { gap:10px; }
-                  .faq { margin:0; display:grid; gap:4px; } .faq dt { font-weight:600; margin-top:8px; } .faq dd { margin:0; color:var(--muted); }
-                  .cta { display:grid; justify-items:center; padding: 8px 0 16px; } .cta a.button { justify-self:center; }
+                  .invite { font: 13px/1.5 var(--mono); background:#fffdf7; border:2px dashed var(--ink); border-radius:10px; padding:12px; overflow-wrap:anywhere; user-select:all; }
+                  .banner.err { background:#fde8e6; border:2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); color:var(--bad); border-radius:12px; padding:12px 14px; font-weight:600; }
+                  a { color: var(--amber); }
+
+                  .hero { grid-template-columns: 1.5fr 1fr; gap: 24px; align-items: center; padding: 28px; }
+                  .hero-text { display:grid; gap:12px; }
+                  .hero-actions { display:grid; gap:14px; }
+                  .eyebrow { font-size:13px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
+                  .hero h1 { font: 400 clamp(28px, 4.4vw, 40px)/1.12 var(--serif); letter-spacing:-0.01em; }
+                  .chips { display:grid; grid-template-columns: repeat(3, 1fr); gap:10px; margin-top:6px; }
+                  .chip { border:2px solid var(--ink); border-radius:12px; padding:8px 12px; background:var(--paper2); display:grid; }
+                  .chip b { font-size:19px; } .chip span { font-size:12px; color:var(--muted); }
+                  .grid3 { display:grid; gap:22px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+                  .grid4 { display:grid; gap:22px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+                  .badge { width:40px; height:40px; border:2px solid var(--ink); border-radius:10px; display:grid; place-items:center; }
+                  .badge svg { width:22px; height:22px; fill:none; stroke:var(--ink); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+                  .b1 { background: var(--mint); } .b2 { background: var(--yellow); } .b3 { background: #9fd8f5; }
+                  .tag { font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
+                  .section { display:grid; gap:14px; }
+                  .title { font: 400 30px/1.15 var(--serif); color:#fff; } .title em { color: var(--yellow); }
+                  .card .title { color: var(--ink); } .card .title em { color: var(--amber); }
+                  .num { font: 800 13px var(--mono); background: var(--ink); color: var(--paper); border-radius:8px; padding:3px 8px; justify-self:start; }
+                  .faq { margin:0; display:grid; gap:4px; } .faq dt { font-weight:700; margin-top:10px; } .faq dt:first-child { margin-top:0; }
+                  .faq dd { margin:0; color:var(--muted); }
+                  .closing { justify-items:center; text-align:center; padding: 30px 22px; }
+                  .closing .actions a.button { justify-self:center; }
+                  .actions { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+                  footer { max-width:1040px; margin:0 auto; padding: 0 20px 36px; color: rgba(255,255,255,.7); font-size:13px; }
+                  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; padding:22px; } .chips { grid-template-columns: 1fr 1fr 1fr; gap:8px; }
+                    .chip { padding:6px 8px; } .chip b { font-size:16px; } }
+                  @media (prefers-reduced-motion: reduce) { a.button:active, button:active { transform:none; } }
                 </style></head>
-                <body><main><header>vpnit<small>join</small></header>
+                <body>
+                <nav class="top"><a class="brand" href="/">vpn<span>it</span></a>%s</nav>
+                <main>
                 %s
-                </main></body></html>
-                """.formatted(esc(title), body);
+                </main>
+                <footer>vpnit · a userspace VPN written in Java · private keys never leave your devices</footer>
+                </body></html>
+                """.formatted(esc(title), session(ex) == null ? "<a class=\"button paper\" href=\"/login\">Sign in</a>" : "", body);
         UiServer.send(ex, status, "text/html; charset=utf-8", html);
     }
 
