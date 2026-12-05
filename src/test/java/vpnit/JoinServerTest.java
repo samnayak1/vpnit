@@ -156,8 +156,8 @@ class JoinServerTest {
     void offersTheAppWithItsChecksum() throws Exception {
         var page = new Browser().get("/");
         String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(app)));
-        assertTrue(page.body().contains(sha + "  vpnit\" | sha256sum -c"), page.body());
-        assertTrue(page.body().contains("curl -fLo vpnit " + base + JoinServer.DOWNLOAD_PATH));
+        assertTrue(page.body().contains(sha + "  /tmp/vpnit\" | sha256sum -c"), page.body());
+        assertTrue(page.body().contains("curl -fLo /tmp/vpnit " + base + JoinServer.DOWNLOAD_PATH));
         var r = http.send(HttpRequest.newBuilder(URI.create(base + JoinServer.DOWNLOAD_PATH)).build(), HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(200, r.statusCode());
         assertArrayEquals(Files.readAllBytes(app), r.body());

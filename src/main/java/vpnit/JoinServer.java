@@ -209,11 +209,11 @@ final class JoinServer implements AutoCloseable {
         String url = cfg.origin() + DOWNLOAD_PATH;
         return """
                 <p>Linux on x86_64 (Ubuntu 22.04 or newer, Debian 12, Fedora, WSL2). In a terminal on the device:</p>
-                <pre class="cmd">curl -fLo vpnit %s
-                echo "%s  vpnit" | sha256sum -c
-                sudo install -m 0755 vpnit /usr/local/bin/vpnit
+                <pre class="cmd">curl -fLo /tmp/vpnit %s
+                echo "%s  /tmp/vpnit" | sha256sum -c
+                sudo install -m 0755 /tmp/vpnit /usr/local/bin/vpnit
                 sudo vpnit ui</pre>
-                <p class="muted">The second line checks the download: it must print <code>vpnit: OK</code>.
+                <p class="muted">The second line checks the download: it must print <code>/tmp/vpnit: OK</code>. Stop if it doesn't.
                    Or <a href="%s" download>download it with your browser</a>.</p>
                 """.formatted(esc(url), esc(downloadSha256), esc(DOWNLOAD_PATH));
     }
