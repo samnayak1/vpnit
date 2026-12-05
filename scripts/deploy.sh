@@ -11,15 +11,15 @@
 #   scripts/deploy.sh list | status               clients / tunnel status
 #   scripts/deploy.sh remove <name>               remove a client
 #
-#   scripts/deploy.sh web                    sign-up site: web.conf, ports 80/443, Caddy (EC2.md section 14)
+#   scripts/deploy.sh web                    sign-up site: web.conf, ports 80/443, Caddy (EC2.md section 8)
 #   scripts/deploy.sh approve <email>        add a user to the Cognito group (needs the aws CLI)
 #   scripts/deploy.sh revoke <email>         remove all their devices and take them out of the group
 #
 #   scripts/deploy.sh ssh                    open a shell on the server
 #   scripts/deploy.sh logs [vpn|web|caddy]   follow a service's log
 #
-# Still done by hand (once): create the Lightsail instance, attach the static IP, set its firewall (EC2.md 2-4);
-# for the sign-up site also the DNS records and the Cognito user pool (EC2.md 14.1, 14.3).
+# Still done by hand (once): create the Lightsail instance, attach the static IP, set its firewall (EC2.md 1-3);
+# for the sign-up site also the DNS records and the Cognito user pool (EC2.md 8.1-8.3).
 #
 # Set DEPLOY_DRY=1 to print the script that would run on the server instead of running it.
 set -euo pipefail
@@ -189,7 +189,7 @@ sleep 1
 check_dns() { # check_dns <name>: does it resolve to SERVER?
   local got; got=$(getent ahostsv4 "$1" | awk '{print $1; exit}' || true)
   if [[ "$got" == "$SERVER" ]]; then echo "DNS: $1 -> $SERVER  OK"; return 0; fi
-  echo "DNS: $1 -> ${got:-(nothing)}, expected $SERVER. Add an A record (EC2.md 14.1); it can take a few minutes."
+  echo "DNS: $1 -> ${got:-(nothing)}, expected $SERVER. Add an A record (EC2.md 8.1); it can take a few minutes."
   return 1
 }
 
@@ -203,7 +203,7 @@ cmd_web() {
   check_dns "vpnit.$DOMAIN" || dns_ok=0
   [[ $dns_ok == 1 ]] || die "fix DNS first (Caddy can't get a certificate without it)"
 
-  say "Cognito (EC2.md 14.3: create the user pool and app client first)"
+  say "Cognito (EC2.md 8.3: create the user pool and app client first)"
   echo "Callback URL in Cognito must be:   https://$join/callback"
   echo "Sign-out URL in Cognito must be:   https://$join/"
   local region pool="" client_id client_secret
@@ -277,12 +277,12 @@ journalctl -u vpnit-web -n 3 --no-pager -o cat
   for i in $(seq 12); do
     if curl -fsS -o /dev/null "https://$join/healthz" 2>/dev/null; then
       echo "https://$join is up."
-      echo "If it doesn't load: is TCP 80 and 443 open in the Lightsail firewall (EC2.md 14.2)?  scripts/deploy.sh logs caddy"
+      echo "If it doesn't load: is TCP 80 and 443 open in the Lightsail firewall (EC2.md 8.2)?  scripts/deploy.sh logs caddy"
       return
     fi
     sleep 5
   done
-  echo "https://$join isn't answering yet. Check that TCP 80 and 443 are open in the Lightsail firewall (EC2.md 14.2),"
+  echo "https://$join isn't answering yet. Check that TCP 80 and 443 are open in the Lightsail firewall (EC2.md 8.2),"
   echo "then: scripts/deploy.sh logs caddy"
 }
 
