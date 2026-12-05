@@ -47,6 +47,8 @@ public final class Main {
                 case "join" -> join(args);
                 case "ui" -> ui(args);
                 case "portal" -> portal(args);
+                case "web" -> web(args);
+                case "oidc-check" -> oidcCheck(args);
                 case "selftest" -> System.exit(SelfTest.run());
                 case "plain" -> plain(args);
                 default -> usageExit();
@@ -78,11 +80,17 @@ public final class Main {
                   vpnit peer list [--all] [--config FILE]
                                                --all also shows removed peers
                   vpnit peer remove <name|public-key> [--config FILE]
+                  vpnit peer remove --owner <email> [--config FILE]
+                                               remove every device a sign-up user added
                   vpnit peer import [--config FILE]
                                                move old [Peer] sections from the config into the database
                   vpnit portal [--listen HOST:PORT] [--allow NAME[,NAME]] [--config FILE]
                                                admin web page: list and add clients. Listens on the VPN
                                                address (e.g. 10.99.0.1:8080) unless --listen is given
+                  vpnit web [--config /etc/vpnit/web.conf]
+                                               the public sign-up site (Cognito sign-in, users add their devices)
+                  vpnit oidc-check <issuer-url>
+                                               check that the identity provider's discovery document and keys load
                                                (--config defaults to /etc/vpnit/server.conf; peers are kept
                                                in /var/lib/vpnit/<config name>.db unless Database = is set)
 
@@ -205,13 +213,14 @@ public final class Main {
 
     private static void peerList(Args a, Path file, PeerStore store) throws IOException {
         ServerAdmin.Listing l = ServerAdmin.list(file);
-        String fmt = "%-14s %-16s %-22s %-16s %10s %10s%n";
-        System.out.printf(fmt, "NAME", "ADDRESS", "ENDPOINT", "HANDSHAKE", "RECEIVED", "SENT");
+        String fmt = "%-20s %-16s %-22s %-14s %10s %10s  %s%n";
+        System.out.printf(fmt, "NAME", "ADDRESS", "ENDPOINT", "HANDSHAKE", "RECEIVED", "SENT", "OWNER");
         for (ServerAdmin.Client c : l.clients()) {
             Long hs = c.handshakeSecondsAgo();
             System.out.printf(fmt, c.name(), c.address(), c.endpoint() == null ? "-" : c.endpoint(),
                     hs == null ? "-" : hs < 0 ? "never" : hs + "s ago",
-                    c.rxBytes() == null ? "-" : bytes(c.rxBytes()), c.txBytes() == null ? "-" : bytes(c.txBytes()));
+                    c.rxBytes() == null ? "-" : bytes(c.rxBytes()), c.txBytes() == null ? "-" : bytes(c.txBytes()),
+                    c.ownerEmail() == null ? "-" : c.ownerEmail());
         }
         if (l.clients().isEmpty()) System.out.println("(no peers yet: vpnit peer add <name>)");
         if (!l.serverRunning()) System.out.println("\n(server not reachable: showing stored peers only; is it running, and are you root?)");
@@ -230,6 +239,12 @@ public final class Main {
     }
 
     private static void peerRemove(Args a, Path file, PeerStore store, Config cfg, Path socket) throws Exception {
+        if (a.options().containsKey("owner")) {
+            List<String> removed = ServerAdmin.removeAllOf(file, a.options().get("owner"));
+            System.out.println(removed.isEmpty() ? "No devices belong to " + a.options().get("owner")
+                    : "Removed " + removed.size() + " device(s) of " + a.options().get("owner") + ": " + String.join(", ", removed));
+            return;
+        }
         if (a.positional().size() != 1) throw new IllegalArgumentException("usage: vpnit peer remove <name|public-key>");
         Config.PeerConfig p = PeerAdmin.findPeer(cfg, a.positional().getFirst());
         if (p == null) throw new IllegalArgumentException("no peer named " + a.positional().getFirst());
@@ -320,6 +335,50 @@ public final class Main {
         System.out.println("  Press Ctrl+C to stop.");
         System.out.println();
         server.awaitStop();
+    }
+
+    private static void web(List<String> raw) throws Exception {
+        Args a = Args.parse(raw);
+        WebConfig cfg = WebConfig.load(a.path("config", Path.of("/etc/vpnit/web.conf")));
+        Config.load(cfg.serverConfig()); // fail now, not at the first sign-up, if the VPN config can't be read
+        Oidc oidc = new Oidc(cfg.issuer(), cfg.clientId(), cfg.clientSecret(), httpClient(), java.time.Instant::now);
+        int keys = checkProvider(oidc, cfg.issuer()).size(); // fail fast on a wrong Issuer or a user pool without a domain
+        JoinServer server = JoinServer.start(cfg, oidc, java.time.Instant::now);
+        Runtime.getRuntime().addShutdownHook(new Thread(server::close, "shutdown"));
+        Log.info("vpnit web: %s (listening on %s; identity provider OK, %d signing keys; group %s; %d devices per user)",
+                cfg.publicUrl(), cfg.listen(), keys, cfg.requiredGroup(), cfg.maxDevices());
+        server.awaitStop();
+    }
+
+    private static void oidcCheck(List<String> raw) throws Exception {
+        if (raw.size() != 1) throw new IllegalArgumentException("usage: vpnit oidc-check <issuer-url>");
+        Oidc oidc = new Oidc(raw.getFirst(), "check", "check", httpClient(), java.time.Instant::now);
+        int keys = checkProvider(oidc, raw.getFirst()).size();
+        Oidc.Provider p = oidc.provider();
+        System.out.println("sign-in page:   " + p.authorizationEndpoint());
+        System.out.println("token endpoint: " + p.tokenEndpoint());
+        System.out.println("sign-out page:  " + p.logoutEndpoint());
+        System.out.println("signing keys:   " + keys);
+    }
+
+    /** Loads discovery and the signing keys, turning failures into a message that says what to check. */
+    private static java.util.Map<String, java.security.PublicKey> checkProvider(Oidc oidc, String issuer) {
+        try {
+            oidc.provider();
+            var keys = oidc.fetchKeys();
+            if (keys.isEmpty()) throw new java.io.IOException("it publishes no RSA signing keys");
+            return keys;
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("can't use the identity provider " + issuer + ": " + e.getMessage()
+                    + "\n  For Cognito, Issuer is https://cognito-idp.<region>.amazonaws.com/<user pool id> (no trailing path)");
+        }
+    }
+
+    private static java.net.http.HttpClient httpClient() {
+        return java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(10))
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+                .build();
     }
 
     // =====================================================================================================

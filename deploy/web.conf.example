@@ -1,0 +1,20 @@
+# /etc/vpnit/web.conf: settings of the sign-up site (`vpnit web`, the vpnit-web service).
+# Contains the Cognito app client's secret:  sudo chgrp vpnit /etc/vpnit/web.conf && sudo chmod 0640 /etc/vpnit/web.conf
+[Web]
+# What people type in their browser. Must match the callback URL in Cognito exactly: <PublicUrl>/callback
+PublicUrl = https://join-vpnit.example.com
+
+# Where Caddy forwards to. Keep it on 127.0.0.1: only Caddy (HTTPS) faces the internet.
+Listen = 127.0.0.1:3000
+
+# Cognito user pool: https://cognito-idp.<region>.amazonaws.com/<user pool id>
+Issuer = https://cognito-idp.us-east-1.amazonaws.com/us-east-1_AbCdEf123
+ClientId = <app client id>
+ClientSecret = <app client secret>
+
+# Only members of this Cognito group can add devices. Approve someone by adding them to it.
+RequiredGroup = vpn-users
+MaxDevices = 3
+
+# The VPN server whose clients this site manages (its database is /var/lib/vpnit/server.db).
+ServerConfig = /etc/vpnit/server.conf

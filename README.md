@@ -60,3 +60,5 @@ Paste the invite code, choose what goes through the VPN, then click **Save** and
 Without a browser: `sudo ./vpnit join '<invite>'`, then `sudo ./vpnit up /etc/vpnit/client.conf`.
 
 For running the server on AWS (firewall, NAT, systemd service), see [deploy/EC2.md](deploy/EC2.md).
+It also covers an optional sign-up site (`vpnit web`): people sign in with Amazon Cognito, you approve them, and they
+add their own devices.

@@ -17,8 +17,9 @@ import java.util.List;
  */
 interface PeerStore {
 
-    /** One stored peer, with its history. */
-    record Row(String name, String publicKey, String allowedIps, int persistentKeepalive, String createdAt, String revokedAt) {
+    /** One stored peer, with its history. {@code owner}/{@code ownerEmail}: who added it via the sign-up site, or null. */
+    record Row(String name, String publicKey, String allowedIps, int persistentKeepalive, String createdAt, String revokedAt,
+               String owner, String ownerEmail) {
         boolean active() {
             return revokedAt == null;
         }
@@ -31,7 +32,13 @@ interface PeerStore {
     List<Row> rows(boolean includeRevoked) throws IOException;
 
     /** Stores a new peer. Throws IllegalArgumentException if the name, key or address is already in use. */
-    void add(String name, byte[] publicKey, String allowedIps, int persistentKeepalive) throws IOException;
+    void add(String name, byte[] publicKey, String allowedIps, int persistentKeepalive, String owner, String ownerEmail)
+            throws IOException;
+
+    /** Stores a new peer added by an admin (no owner). */
+    default void add(String name, byte[] publicKey, String allowedIps, int persistentKeepalive) throws IOException {
+        add(name, publicKey, allowedIps, persistentKeepalive, null, null);
+    }
 
     /** Revokes the peer with this key. Returns false if there was none. */
     boolean remove(byte[] publicKey) throws IOException;

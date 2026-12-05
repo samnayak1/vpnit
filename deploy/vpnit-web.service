@@ -1,0 +1,41 @@
+# vpnit sign-up site:  systemctl enable --now vpnit-web   (settings: /etc/vpnit/web.conf)
+#
+# A plain web app on 127.0.0.1:3000 behind Caddy. It needs no capabilities: it writes new devices to the peer
+# database (/var/lib/vpnit, group vpnit) and tells the running tunnel over its control socket (/run/vpnit).
+[Unit]
+Description=vpnit sign-up site
+After=network-online.target vpnit@server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vpnit
+Group=vpnit
+ExecStart=/usr/local/bin/vpnit web --config /etc/vpnit/web.conf
+Restart=on-failure
+RestartSec=5
+Environment=VPNIT_RUN_DIR=/run/vpnit
+# New database files: rw for root and the vpnit group (the CLI runs as root, this service as vpnit).
+UMask=0007
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vpnit -/run/vpnit
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -76,6 +76,7 @@ Instance → **Networking** tab → **Firewall rules**. Make it exactly:
 - **Keep "Lightsail browser SSH" ticked.** The console's **Connect using SSH** button is your way back in if anything
   goes wrong, and it works even when your own IP changes.
 - **Don't open 8080.** The admin portal is reached through the VPN, never from the internet.
+- The sign-up site (section 14) adds TCP 80 and 443 later. Without it, don't open them.
 
 If your home IP changes later, SSH stops working until you update `MYIP` in this rule. The VPN itself isn't affected.
 
@@ -252,7 +253,180 @@ It listens on `http://10.99.0.1:8080`, reachable only through the VPN, and print
 that link in a browser on a connected client (in WSL2: the Chrome inside WSL). It lists clients and adds new ones,
 showing each invite once. `--allow` limits it to your own client; the token changes on every start. Stop it with Ctrl+C.
 
-## 14. Updating vpnit
+## 14. Sign-up site with your own domain (optional)
+
+People sign up on a web page, you approve them, and they add up to 3 devices themselves. Nobody needs SSH, and
+private keys never leave the devices.
+
+```
+join-vpnit.<domain>  ──HTTPS──▶  Caddy (:443)  ──▶  vpnit web (127.0.0.1:3000)  ──▶  peer database + running tunnel
+                                                         │
+                                                         └── sign-in / sign-up: Amazon Cognito
+vpnit.<domain>       ──UDP 51820──▶  vpnit@server (the VPN itself)
+```
+
+More placeholders for this section:
+
+| Placeholder | Meaning | Example |
+|---|---|---|
+| `<domain>` | a domain you own | `example.com` |
+| `<region>` | the AWS region for Cognito | `us-east-1` |
+| `<pool-id>` | the Cognito user pool id | `us-east-1_AbCdEf123` |
+
+### 14.1 DNS
+
+At your DNS provider (Route 53: **Hosted zones** → your domain → **Create record**), add two **A** records, both
+pointing at `SERVER`:
+
+| Record name | Type | Value |
+|---|---|---|
+| `vpnit` | A | `SERVER` |
+| `join-vpnit` | A | `SERVER` |
+
+Check from your machine: `dig +short join-vpnit.<domain>` and `dig +short vpnit.<domain>` both print `SERVER`.
+
+Then let invites use the name instead of the IP. On the server:
+
+```sh
+sudo sed -i 's/^PublicEndpoint = .*/PublicEndpoint = vpnit.<domain>:51820/' /etc/vpnit/server.conf
+sudo systemctl restart vpnit@server
+```
+
+Existing clients keep working with the IP they already have.
+
+### 14.2 Open ports 80 and 443
+
+- **Lightsail firewall** (section 4): add **HTTP, TCP 80, Any IPv4** and **HTTPS, TCP 443, Any IPv4**. Caddy needs
+  port 80 to get its certificate and to redirect to HTTPS.
+- **Server firewall**: re-run the setup with the two ports added, with the same `--wan` as in section 9:
+
+```sh
+cd ~/vpnit
+sudo scripts/server-setup.sh --wan <wan-iface> --tun vpnit0 --allow-tcp 80,443
+```
+
+### 14.3 Create the Cognito user pool (AWS console)
+
+1. Open **Amazon Cognito** in `<region>` and click **Create user pool**. The console asks about your application:
+   - **Application type**: **Traditional web application**. Name it e.g. `vpnit-join`.
+   - **Options for sign-in identifiers**: **Email**.
+   - **Self-registration**: **enabled**, so people can create accounts.
+   - **Required attributes for sign-up**: **email**.
+   - **Return URL**: `https://join-vpnit.<domain>/callback`
+   - Click **Create user directory**.
+2. Open the new user pool. The **Overview** shows the **User pool ID** (`<pool-id>`). Note it.
+3. **Applications → App clients** → your client. Note the **Client ID**, and click **Show client secret** to see the
+   **Client secret**. A "Traditional web application" client has a secret; if yours shows none, you picked another type:
+   create a new app client of type **Traditional web application**.
+4. On the same app client, open the **Login pages** tab and click **Edit**. Make sure it has:
+   - **Allowed callback URLs**: `https://join-vpnit.<domain>/callback`
+   - **Allowed sign-out URLs**: `https://join-vpnit.<domain>/`
+   - **OAuth 2.0 grant types**: **Authorization code grant**
+   - **OpenID Connect scopes**: **OpenID** and **Email** (others can stay or go)
+5. **Branding → Domain**: the console already created a Cognito domain such as
+   `https://<prefix>.auth.<region>.amazoncognito.com`. If there is none, create one with a prefix of your choice.
+   This is where the sign-in page lives; vpnit finds it by itself.
+6. **User management → Groups → Create group**: name it **`vpn-users`**. Only members of this group can add devices.
+
+Cost: Cognito's free tier covers far more users than a personal VPN will have (check the Cognito pricing page).
+
+### 14.4 Configure and start the site (on the server)
+
+Copy the new build to the server first (sections 1, 7 and 8). `install.sh` also installs the units for this section,
+and makes the peer database writable by the `vpnit` group, which the site needs.
+
+Check vpnit can talk to your user pool:
+
+```sh
+vpnit oidc-check https://cognito-idp.<region>.amazonaws.com/<pool-id>
+```
+
+It should print a sign-in page on your `amazoncognito.com` domain and at least one signing key. Then write the config:
+
+```sh
+sudo cp /etc/vpnit/web.conf.example /etc/vpnit/web.conf
+sudo chgrp vpnit /etc/vpnit/web.conf && sudo chmod 0640 /etc/vpnit/web.conf
+sudo nano /etc/vpnit/web.conf
+```
+
+Fill in `PublicUrl = https://join-vpnit.<domain>`, `Issuer = https://cognito-idp.<region>.amazonaws.com/<pool-id>`,
+`ClientId` and `ClientSecret`. The client secret lives only in this file (root:vpnit, 0640).
+
+```sh
+sudo systemctl enable --now vpnit-web
+sudo journalctl -u vpnit-web -n 20     # "vpnit web: https://join-vpnit.<domain> (... identity provider OK ...)"
+curl -s -H 'Host: join-vpnit.<domain>' http://127.0.0.1:3000/healthz     # ok
+```
+
+### 14.5 HTTPS with Caddy (on the server)
+
+Caddy is a web server that gets and renews a free Let's Encrypt certificate by itself. Amazon Linux has no package
+for it, so install the official release and check its checksum:
+
+```sh
+V=$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+echo "Caddy $V"
+cd /tmp
+curl -fsSLO https://github.com/caddyserver/caddy/releases/download/v$V/caddy_${V}_linux_amd64.tar.gz
+curl -fsSLO https://github.com/caddyserver/caddy/releases/download/v$V/caddy_${V}_checksums.txt
+sha512sum --ignore-missing -c caddy_${V}_checksums.txt      # must say: OK
+tar xzf caddy_${V}_linux_amd64.tar.gz caddy
+sudo install -m 0755 caddy /usr/local/bin/caddy
+cd ~/vpnit && sudo scripts/install.sh                         # creates the caddy user now that Caddy is installed
+```
+
+```sh
+sudo install -d -m 0755 /etc/caddy
+sudo sed 's/example\.com/<domain>/' /etc/caddy/Caddyfile.example | sudo tee /etc/caddy/Caddyfile
+sudo systemctl enable --now caddy
+sudo journalctl -u caddy -n 30         # look for "certificate obtained successfully"
+```
+
+Open `https://join-vpnit.<domain>` in a browser. You should see **Join the VPN** with a padlock.
+
+### 14.6 Using it
+
+**A new user:**
+1. Opens `https://join-vpnit.<domain>`, clicks **Sign in or create an account**, signs up on the Cognito page and
+   confirms their email with the code Cognito sends.
+2. Sees **Waiting for approval**.
+
+**You approve them.** Cognito console → your user pool → **User management → Users** → the user → **Add user to group**
+→ `vpn-users`. Or with the AWS CLI:
+
+```sh
+aws cognito-idp admin-add-user-to-group --region <region> --user-pool-id <pool-id> \
+    --username <their-email> --group-name vpn-users
+```
+
+**The user adds a device:**
+1. Signs out and in again (group membership is read at sign-in).
+2. On the device, runs `sudo vpnit ui`, clicks **Generate my key**, and copies the key.
+3. On the site: enters a device name (e.g. `laptop`) and pastes the key. The site shows an invite.
+4. Back in `vpnit ui`: pastes the invite, picks what goes through the VPN, **Save**, **Connect**.
+
+Devices are named `<email name>-<device>`, e.g. `alice-laptop`. They show up in `sudo vpnit peer list` (OWNER column)
+and in the admin portal (**Added by**). A user can remove their own devices on the site, then add others, up to 3.
+
+**Revoking someone:**
+
+```sh
+sudo vpnit peer remove --owner <their-email>    # cuts off all their devices immediately
+```
+
+Also remove them from `vpn-users` (or disable the user in Cognito) so they can't add new devices. A session lasts up to
+8 hours, and restarting `vpnit-web` signs everyone out.
+
+| Problem | Fix |
+|---|---|
+| `redirect_mismatch` on the Cognito page | The callback URL in 14.3 step 4 must be exactly `https://join-vpnit.<domain>/callback` |
+| "Sign-in couldn't be verified" | `sudo journalctl -u vpnit-web`: wrong `ClientSecret`, or the server clock is off (`timedatectl`) |
+| Approved but still "Waiting for approval" | Sign out and sign in again |
+| Caddy: no certificate | DNS doesn't point at `SERVER` yet, or port 80 is closed (14.2) |
+| `vpnit-web` fails with "can't use the identity provider" | Wrong `Issuer`: it's `https://cognito-idp.<region>.amazonaws.com/<pool-id>` |
+| "Something went wrong" when adding a device | `sudo journalctl -u vpnit-web`; a "readonly database" means `/var/lib/vpnit` isn't group-writable: re-run `sudo scripts/install.sh` |
+
+## 15. Updating vpnit
 
 On your machine: rebuild (section 1) and copy the binary (section 7). Then on the server:
 
@@ -263,7 +437,7 @@ sudo vpnit status
 
 Clients reconnect on their own: within about 15 seconds of sending traffic (an idle client at its next 2-minute rekey).
 
-## 15. Troubleshooting
+## 16. Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
@@ -282,7 +456,7 @@ Clients reconnect on their own: within about 15 seconds of sending traffic (an i
 | Stops working after a few idle minutes | The client config needs `PersistentKeepalive = 25` (invites include it) |
 | Client machine has no network after vpnit was killed | `sudo ip rule del pref 32760; sudo ip rule del pref 32761; sudo ip rule del pref 32762` |
 
-## 16. Cost and data
+## 17. Cost and data
 
 Rough figures; check the Lightsail pricing page.
 
@@ -292,9 +466,10 @@ Rough figures; check the Lightsail pricing page.
   every byte you download passes the server twice (in from the website, out to you), so roughly **500 GB of your
   browsing**. Video adds up quickly. The instance's **Metrics** tab shows usage, and data beyond the allowance is billed per GB.
 
-## 17. Tear down
+## 18. Tear down
 
 ```sh
+sudo systemctl disable --now vpnit-web caddy 2>/dev/null
 sudo systemctl disable --now vpnit@server vpnit-firewall
 ```
 

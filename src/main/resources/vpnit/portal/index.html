@@ -88,7 +88,7 @@
     </div>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Last handshake</th><th>Connected from</th><th>Received / sent</th><th>Added</th></tr></thead>
+        <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Last handshake</th><th>Connected from</th><th>Received / sent</th><th>Added</th><th>Added by</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
@@ -180,7 +180,7 @@
       st.querySelector("span span:last-child").textContent = label;
       tr.append(st, td(ago(c.handshakeSecondsAgo)), td(c.endpoint || "–", "m"),
         td(c.rxBytes == null ? "–" : bytes(c.rxBytes) + " / " + bytes(c.txBytes)),
-        td(c.addedAt ? c.addedAt.replace("T", " ").replace("Z", " UTC") : "–"));
+        td(c.addedAt ? c.addedAt.replace("T", " ").replace("Z", " UTC") : "–"), td(c.ownerEmail || "admin"));
       body.append(tr);
     }
   }

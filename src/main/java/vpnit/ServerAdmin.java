@@ -30,7 +30,7 @@ final class ServerAdmin {
 
     /** One client as shown in lists. {@code handshakeSecondsAgo}: -1 never; null if the server isn't reachable. */
     record Client(String name, String publicKey, String address, String endpoint, Long handshakeSecondsAgo,
-                  Long rxBytes, Long txBytes, String addedAt) {}
+                  Long rxBytes, Long txBytes, String addedAt, String ownerEmail) {}
 
     record Listing(List<Client> clients, boolean serverRunning, String store) {}
 
@@ -40,7 +40,13 @@ final class ServerAdmin {
      * @param publicKey the client's own public key (Base64), or null to generate a key pair for it
      * @param endpoint  the server address for the invite, or null to use PublicEndpoint from the config
      */
-    static synchronized Added add(Path configFile, String name, String publicKey, String endpoint) throws IOException {
+    static Added add(Path configFile, String name, String publicKey, String endpoint) throws IOException {
+        return add(configFile, name, publicKey, endpoint, null, null);
+    }
+
+    /** As above, recording who added the device (the sign-up site passes the signed-in user). */
+    static synchronized Added add(Path configFile, String name, String publicKey, String endpoint, String owner,
+                                  String ownerEmail) throws IOException {
         Config fileCfg = Config.load(configFile);
         PeerStore store = PeerStore.forConfig(configFile, fileCfg);
         Config cfg = PeerStore.effective(configFile, fileCfg);
@@ -68,7 +74,7 @@ final class ServerAdmin {
 
         Cidr net = PeerAdmin.network(cfg);
         String host = PeerAdmin.format(PeerAdmin.allocateAddress(cfg));
-        store.add(name, pub, host + "/32", 0);
+        store.add(name, pub, host + "/32", 0, owner, ownerEmail);
 
         Path socket = ControlSocket.socketPath(cfg.iface().name());
         String reply = tellDaemon(socket, "add-peer " + Keys.encode(pub) + " " + host + "/32");
@@ -82,10 +88,8 @@ final class ServerAdmin {
         PeerStore store = PeerStore.forConfig(configFile, fileCfg);
         Config cfg = PeerStore.effective(configFile, fileCfg);
 
-        Map<String, String> added = new HashMap<>();
-        for (PeerStore.Row r : store.rows(false)) {
-            if (r.createdAt() != null) added.put(r.publicKey(), r.createdAt());
-        }
+        Map<String, PeerStore.Row> stored = new HashMap<>();
+        for (PeerStore.Row r : store.rows(false)) stored.put(r.publicKey(), r);
         Map<String, String[]> live = new HashMap<>();
         boolean running = false;
         try {
@@ -108,9 +112,35 @@ final class ServerAdmin {
                     f == null ? null : Long.parseLong(f[2]),
                     f == null ? null : Long.parseLong(f[3]),
                     f == null ? null : Long.parseLong(f[4]),
-                    added.get(key)));
+                    stored.containsKey(key) ? stored.get(key).createdAt() : null,
+                    stored.containsKey(key) ? stored.get(key).ownerEmail() : null));
         }
         return new Listing(out, running, store.describe());
+    }
+
+    /** Active devices added through the sign-up site by this owner (identity-provider subject). */
+    static List<PeerStore.Row> devicesOf(Path configFile, String owner) throws IOException {
+        Config fileCfg = Config.load(configFile);
+        return PeerStore.forConfig(configFile, fileCfg).rows(false).stream().filter(r -> owner.equals(r.owner())).toList();
+    }
+
+    /** Revokes one peer and tells the running server. Returns the status message, or null if there was no such peer. */
+    static synchronized String remove(Path configFile, byte[] publicKey) throws IOException {
+        Config fileCfg = Config.load(configFile);
+        if (!PeerStore.forConfig(configFile, fileCfg).remove(publicKey)) return null;
+        return tellDaemon(ControlSocket.socketPath(fileCfg.iface().name()), "remove-peer " + Keys.encode(publicKey));
+    }
+
+    /** Revokes every device of the owner with this email or subject. Returns the names removed. */
+    static synchronized List<String> removeAllOf(Path configFile, String emailOrSubject) throws IOException {
+        Config fileCfg = Config.load(configFile);
+        List<String> removed = new ArrayList<>();
+        for (PeerStore.Row r : PeerStore.forConfig(configFile, fileCfg).rows(false)) {
+            if (emailOrSubject.equalsIgnoreCase(String.valueOf(r.ownerEmail())) || emailOrSubject.equals(r.owner())) {
+                if (remove(configFile, Keys.decode(r.publicKey())) != null) removed.add(r.name());
+            }
+        }
+        return removed;
     }
 
     /** Sends a command to the running daemon, and describes the outcome for the user. */

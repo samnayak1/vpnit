@@ -74,8 +74,45 @@ class SqlitePeerStoreTest {
     void newDatabaseIsNotWorldReadable() throws Exception {
         SqlitePeerStore s = store();
         s.add("alice", alice, "10.99.0.2/32", 0);
-        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(s.path())));
-        assertEquals("rwxr-x---", PosixFilePermissions.toString(Files.getPosixFilePermissions(s.path().getParent())));
+        // group-writable so the sign-up site (running as the vpnit group) can add devices; never world-readable
+        assertEquals("rw-rw----", PosixFilePermissions.toString(Files.getPosixFilePermissions(s.path())));
+        assertEquals("rwxrwx---", PosixFilePermissions.toString(Files.getPosixFilePermissions(s.path().getParent())));
+    }
+
+    @Test
+    void ownerIsStored() throws Exception {
+        SqlitePeerStore s = store();
+        s.add("alice-laptop", alice, "10.99.0.2/32", 0, "sub-123", "alice@example.com");
+        s.add("bob", bob, "10.99.0.3/32", 0);
+        PeerStore.Row a = s.rows(false).stream().filter(r -> r.name().equals("alice-laptop")).findFirst().orElseThrow();
+        assertEquals("sub-123", a.owner());
+        assertEquals("alice@example.com", a.ownerEmail());
+        PeerStore.Row b = s.rows(false).stream().filter(r -> r.name().equals("bob")).findFirst().orElseThrow();
+        assertNull(b.owner());
+    }
+
+    @Test
+    void upgradesVersion1Database() throws Exception {
+        Path db = dir.resolve("state").resolve("peers.db");
+        Files.createDirectories(db.getParent());
+        try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + db);
+             java.sql.Statement st = c.createStatement()) {
+            st.executeUpdate("""
+                    CREATE TABLE peers (
+                        id INTEGER PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, allowed_ips TEXT NOT NULL,
+                        persistent_keepalive INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, revoked_at TEXT)""");
+            st.executeUpdate("INSERT INTO peers(name, public_key, allowed_ips, created_at) VALUES ('old', '"
+                    + Keys.encode(alice) + "', '10.99.0.2/32', '2026-01-01T00:00:00Z')");
+            st.executeUpdate("PRAGMA user_version = 1");
+        }
+        SqlitePeerStore s = store();
+        // reading (what the daemon does, possibly read-only) works on the old schema without changing it
+        assertEquals(1, s.peers().size());
+        assertNull(s.rows(false).getFirst().owner());
+        // the first write upgrades it
+        s.add("new", bob, "10.99.0.3/32", 0, "sub-1", "b@example.com");
+        assertEquals(2, s.rows(false).size());
+        assertEquals("b@example.com", s.rows(false).stream().filter(r -> r.name().equals("new")).findFirst().orElseThrow().ownerEmail());
     }
 
     @Test

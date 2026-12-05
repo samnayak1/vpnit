@@ -138,6 +138,8 @@
                                 <!-- Build-time memory for native-image itself (the build machine had ~2 GB free). -->
                                 <buildArg>-J-Xmx3g</buildArg>
                                 <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                                <!-- vpnit web / oidc-check talk to the identity provider over HTTPS -->
+                                <buildArg>--enable-https</buildArg>
                             </buildArgs>
                         </configuration>
                     </plugin>

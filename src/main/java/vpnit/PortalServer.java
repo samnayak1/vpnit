@@ -231,6 +231,7 @@ final class PortalServer implements AutoCloseable {
                     .append(",\"rxBytes\":").append(c.rxBytes())
                     .append(",\"txBytes\":").append(c.txBytes())
                     .append(",\"addedAt\":").append(c.addedAt() == null ? "null" : q(c.addedAt()))
+                    .append(",\"ownerEmail\":").append(c.ownerEmail() == null ? "null" : q(c.ownerEmail()))
                     .append('}');
         }
         return j.append("]}").toString();
