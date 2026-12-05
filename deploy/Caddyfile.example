@@ -1,5 +1,11 @@
 # /etc/caddy/Caddyfile: HTTPS for the sign-up site. Caddy gets and renews the Let's Encrypt certificate itself;
-# it needs ports 80 and 443 open and the name's DNS A record pointing at this server.
+# it needs ports 80 and 443 open and both names' DNS A records pointing at this server.
 join-vpnit.example.com {
 	reverse_proxy 127.0.0.1:3000
+}
+
+# vpnit.example.com is the VPN's own address (UDP 51820, invisible to browsers). Someone who opens it in a
+# browser lands on the sign-up site instead of a timeout.
+vpnit.example.com {
+	redir https://join-vpnit.example.com/
 }

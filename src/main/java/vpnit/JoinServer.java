@@ -360,15 +360,56 @@ final class JoinServer implements AutoCloseable {
     // Pages
     // =====================================================================================================
 
+    /** The home page for visitors who aren't signed in: what vpnit is, how joining works, and the sign-in button. */
     private String landing() {
         return """
-                <section class="card">
-                  <h2>Get access to the VPN</h2>
-                  <ol class="steps">
-                    <li><strong>Sign in, or create an account.</strong> You'll confirm your email address.</li>
-                    <li><strong>Wait for approval.</strong> The administrator approves new accounts.</li>
-                    <li><strong>Add your devices</strong> (up to %d) and connect with <code>vpnit ui</code>.</li>
+                <section class="hero">
+                  <h1>A small, private VPN</h1>
+                  <p class="lead">Connect your devices to one server you can trust. With the full tunnel on, websites see the
+                     server's address instead of yours, and everything between you and the server is encrypted.</p>
+                  <div class="actions">
+                    <a class="button" href="/login">Sign in or create an account</a>
+                    <a class="button ghost" href="#how">How it works</a>
+                  </div>
+                </section>
+
+                <section class="grid3">
+                  <div class="card"><h2>Modern encryption</h2>
+                    <p>A Noise handshake with Curve25519 keys and ChaCha20 Poly1305 for every packet: the same building
+                       blocks WireGuard uses.</p></div>
+                  <div class="card"><h2>Your key stays with you</h2>
+                    <p>Each device makes its own key pair. Only the public half is ever sent here, so this site never
+                       holds anything that could unlock your traffic.</p></div>
+                  <div class="card"><h2>You choose the route</h2>
+                    <p>Send all your traffic through the VPN, or only traffic for the VPN network. Switch any time
+                       from the app on your device.</p></div>
+                </section>
+
+                <section class="card" id="how">
+                  <h2>How it works</h2>
+                  <ol class="steps big">
+                    <li><strong>Create an account.</strong> Sign up with your email address and confirm it.</li>
+                    <li><strong>Get approved.</strong> The administrator approves new accounts by hand.</li>
+                    <li><strong>Add your devices.</strong> On each device, run <code>sudo vpnit ui</code>, click
+                        <strong>Generate my key</strong> and paste the key here. You can add up to %d devices.</li>
+                    <li><strong>Connect.</strong> Paste the invite this site gives you into <code>vpnit ui</code>, then
+                        click <strong>Connect</strong>.</li>
                   </ol>
+                </section>
+
+                <section class="card">
+                  <h2>Good to know</h2>
+                  <dl class="faq">
+                    <dt>Which devices work?</dt>
+                    <dd>Linux, including WSL2 on Windows. With WSL2, only programs running inside WSL use the VPN.</dd>
+                    <dt>What does this site keep?</dt>
+                    <dd>Your email address, and for each device its name, public key, VPN address and when it was added.</dd>
+                    <dt>Can I remove a device?</dt>
+                    <dd>Yes. Sign in and click <strong>Remove</strong> next to it. It is cut off at once.</dd>
+                  </dl>
+                </section>
+
+                <section class="cta">
                   <a class="button" href="/login">Sign in or create an account</a>
                 </section>
                 """.formatted(cfg.maxDevices());
@@ -468,9 +509,9 @@ final class JoinServer implements AutoCloseable {
                           --accent:#3cc4ad; --accent-fg:#062520; --bad:#ff6b6b; --field:#10171c; color-scheme: dark; } }
                   * { box-sizing: border-box; }
                   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 var(--sans); }
-                  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; display: grid; gap: 18px; }
+                  main { max-width: 880px; margin: 0 auto; padding: 28px 16px 64px; display: grid; gap: 18px; }
                   header { font: 700 22px var(--mono); } header small { font: 400 13px var(--sans); color: var(--muted); margin-left: 8px; }
-                  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; display:grid; gap:12px; min-width:0; }
+                  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; display:grid; gap:12px; min-width:0; align-content:start; }
                   .card.ok { border-color: var(--accent); }
                   h2 { margin:0; font-size:17px; } p { margin:0; } .muted { color:var(--muted); font-size:13px; font-weight:400; }
                   code, .m { font-family: var(--mono); font-size: 13px; }
@@ -489,6 +530,15 @@ final class JoinServer implements AutoCloseable {
                   .invite { font: 13px/1.5 var(--mono); background:var(--field); border:1px solid var(--line); border-radius:8px; padding:10px; overflow-wrap:anywhere; user-select:all; }
                   .banner.err { border:1px solid var(--bad); color:var(--bad); border-radius:10px; padding:12px 14px; }
                   a { color: var(--accent); }
+                  .hero { padding: 28px 4px 8px; display:grid; gap:14px; }
+                  .hero h1 { margin:0; font-size: clamp(28px, 6vw, 40px); line-height:1.15; letter-spacing:-0.01em; }
+                  .lead { font-size:17px; color:var(--muted); max-width: 60ch; }
+                  .actions { display:flex; gap:12px; flex-wrap:wrap; }
+                  a.button.ghost { background:none; color:var(--accent); }
+                  .grid3 { display:grid; gap:18px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+                  .steps.big { gap:10px; }
+                  .faq { margin:0; display:grid; gap:4px; } .faq dt { font-weight:600; margin-top:8px; } .faq dd { margin:0; color:var(--muted); }
+                  .cta { display:grid; justify-items:center; padding: 8px 0 16px; } .cta a.button { justify-self:center; }
                 </style></head>
                 <body><main><header>vpnit<small>join</small></header>
                 %s

@@ -213,7 +213,8 @@ not shown and only stored on the server, in `/etc/vpnit/web.conf`, root:vpnit 06
 pool, opens 80/443 in the server firewall, switches invites to `vpnit.<domain>` (existing clients keep working),
 installs Caddy (checksum verified; it gets the HTTPS certificate itself) and starts `vpnit-web` and `caddy`.
 
-Open `https://join-vpnit.<domain>`: you should see **Join the VPN** with a padlock.
+Open `https://join-vpnit.<domain>`: you should see the home page (**A small, private VPN**) with a padlock.
+Opening `vpnit.<domain>` in a browser redirects there too; VPN clients keep using that name on UDP 51820.
 
 ### 8.5 Using it
 
