@@ -147,6 +147,9 @@ class JoinServerTest {
         assertTrue(r.headers().firstValue("Content-Security-Policy").orElseThrow().contains("default-src 'none'"));
         assertEquals("DENY", r.headers().firstValue("X-Frame-Options").orElseThrow());
         assertEquals(200, new Browser().get("/healthz").statusCode());
+        var head = http.send(HttpRequest.newBuilder(URI.create(base + "/favicon.ico")).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, head.statusCode(), "HEAD gets a status, not an error");
     }
 
     @Test

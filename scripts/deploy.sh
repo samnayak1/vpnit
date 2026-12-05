@@ -215,6 +215,13 @@ cmd_web() {
   read -r -p "App client ID: " client_id
   read -r -s -p "App client secret (not shown, not saved locally): " client_secret; echo
   [[ -n "$client_id" && -n "$client_secret" ]] || die "client ID and secret are required"
+  # Cognito IDs and secrets are plain letters and digits. Anything else is usually an arrow key or a terminal paste
+  # escape typed into the hidden prompt; Cognito would then answer every sign-in with invalid_client_secret.
+  client_id="${client_id//[[:space:]]/}"; client_secret="${client_secret//[[:space:]]/}"
+  [[ "$client_id" =~ ^[A-Za-z0-9]+$ ]] || die "the client ID has characters other than letters and digits; copy it again"
+  [[ "$client_secret" =~ ^[A-Za-z0-9]+$ ]] \
+    || die "the client secret has characters other than letters and digits (an arrow key or paste escape?); run 'web' again and paste only"
+  echo "client secret: ${#client_secret} characters"
   save_config
 
   [[ "${DEPLOY_DRY:-0}" == 1 ]] || copy_files
