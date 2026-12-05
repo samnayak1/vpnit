@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -56,8 +58,15 @@ final class JoinServer implements AutoCloseable {
     private final String sessionCookie;
     private final String loginCookie;
     private final CountDownLatch stopped = new CountDownLatch(1);
+    /** The vpnit binary offered at {@link #DOWNLOAD_PATH} (this server's own), or null when running from the jar. */
+    private final Path download;
+    private final String downloadSha256;
 
-    private JoinServer(WebConfig cfg, Oidc oidc, Supplier<Instant> now, HttpServer http) {
+    static final String DOWNLOAD_PATH = "/download/vpnit-linux-x86_64";
+
+    private JoinServer(WebConfig cfg, Oidc oidc, Supplier<Instant> now, HttpServer http, Path download) throws IOException {
+        this.download = download;
+        this.downloadSha256 = download == null ? null : sha256(download);
         this.cfg = cfg;
         this.oidc = oidc;
         this.now = now;
@@ -68,12 +77,17 @@ final class JoinServer implements AutoCloseable {
     }
 
     static JoinServer start(WebConfig cfg, Oidc oidc, Supplier<Instant> now) throws IOException {
+        return start(cfg, oidc, now, selfBinary());
+    }
+
+    /** @param download the binary to offer for download, or null for none */
+    static JoinServer start(WebConfig cfg, Oidc oidc, Supplier<Instant> now, Path download) throws IOException {
         int i = cfg.listen().lastIndexOf(':');
         if (i <= 0) throw new IllegalArgumentException("Listen must be HOST:PORT, e.g. 127.0.0.1:3000");
         String host = cfg.listen().substring(0, i).replace("[", "").replace("]", "");
         int port = Integer.parseInt(cfg.listen().substring(i + 1));
         HttpServer http = HttpServer.create(new InetSocketAddress(InetAddress.ofLiteral(host), port), 64);
-        JoinServer s = new JoinServer(cfg, oidc, now, http);
+        JoinServer s = new JoinServer(cfg, oidc, now, http, download);
         http.createContext("/", s::handle);
         http.setExecutor(Executors.newFixedThreadPool(4, r -> Thread.ofPlatform().name("web").daemon(true).unstarted(r)));
         http.start();
@@ -122,6 +136,7 @@ final class JoinServer implements AutoCloseable {
                     case "POST /devices" -> addDevice(ex);
                     case "POST /devices/remove" -> removeDevice(ex);
                     case "GET /healthz" -> UiServer.send(ex, 200, "text/plain", "ok");
+                    case "GET " + DOWNLOAD_PATH -> sendBinary(ex);
                     default -> page(ex, 404, "Not found", "<p>There's nothing here. <a href=\"/\">Go to the start page</a>.</p>");
                 }
             } catch (Refused r) {
@@ -142,6 +157,65 @@ final class JoinServer implements AutoCloseable {
             super(message);
             this.status = status;
         }
+    }
+
+    // =====================================================================================================
+    // Download
+    // =====================================================================================================
+
+    /**
+     * The native vpnit binary this server runs (users' devices need the same program, and the server is Linux x86_64
+     * like them). Null when running on the JVM: then there's nothing sensible to offer.
+     */
+    static Path selfBinary() {
+        try {
+            Path p = Path.of("/proc/self/exe").toRealPath();
+            String n = p.getFileName().toString();
+            return n.equals("java") || n.startsWith("java") ? null : p;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String sha256(Path p) throws IOException {
+        try (var in = Files.newInputStream(p)) {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) d.update(buf, 0, n);
+            return java.util.HexFormat.of().formatHex(d.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void sendBinary(HttpExchange ex) throws IOException {
+        if (download == null) throw new Refused(404, "The app isn't available for download from this server.");
+        Headers h = ex.getResponseHeaders();
+        h.set("Content-Type", "application/octet-stream");
+        h.set("Content-Disposition", "attachment; filename=\"vpnit\"");
+        h.set("Cache-Control", "no-cache");
+        ex.sendResponseHeaders(200, Files.size(download));
+        // Streamed: the binary is ~30 MB and the service's memory is capped.
+        try (var out = ex.getResponseBody()) {
+            Files.copy(download, out);
+        }
+    }
+
+    /** Install commands for the app, or a note when this server has none to offer. */
+    private String installSteps() {
+        if (download == null) {
+            return "<p>Ask the administrator for the vpnit app for Linux.</p>";
+        }
+        String url = cfg.origin() + DOWNLOAD_PATH;
+        return """
+                <p>Linux on x86_64 (Ubuntu 22.04 or newer, Debian 12, Fedora, WSL2). In a terminal on the device:</p>
+                <pre class="cmd">curl -fLo vpnit %s
+                echo "%s  vpnit" | sha256sum -c
+                sudo install -m 0755 vpnit /usr/local/bin/vpnit
+                sudo vpnit ui</pre>
+                <p class="muted">The second line checks the download: it must print <code>vpnit: OK</code>.
+                   Or <a href="%s" download>download it with your browser</a>.</p>
+                """.formatted(esc(url), esc(downloadSha256), esc(DOWNLOAD_PATH));
     }
 
     // =====================================================================================================
@@ -365,10 +439,8 @@ final class JoinServer implements AutoCloseable {
         return """
                 <section class="card hero">
                   <div class="hero-text">
-                    <p class="eyebrow">Invite only · up to %1$d devices each</p>
-                    <h1>vpnit, a small private VPN:<br><em>your traffic leaves from our server</em></h1>
-                    <p><strong>Browse from somewhere else.</strong> Websites see the server's address instead of yours,
-                       and everything between you and the server is encrypted.</p>
+                    <p class="eyebrow">Open sign up · approved by hand · up to %1$d devices each</p>
+                    <h1>vpnit, a small private VPN</h1>
                     <div class="chips">
                       <div class="chip"><b>ChaCha20</b><span>on every packet</span></div>
                       <div class="chip"><b>%1$d</b><span>devices per person</span></div>
@@ -401,10 +473,15 @@ final class JoinServer implements AutoCloseable {
                     <div class="card step"><span class="num">02</span><h3>Get approved</h3>
                       <p>The administrator approves new accounts by hand.</p></div>
                     <div class="card step"><span class="num">03</span><h3>Add your devices</h3>
-                      <p>Run <code>sudo vpnit ui</code>, click <strong>Generate my key</strong> and paste the key here.</p></div>
+                      <p>Install the app (below), run <code>sudo vpnit ui</code>, click <strong>Generate my key</strong> and paste the key here.</p></div>
                     <div class="card step"><span class="num">04</span><h3>Connect</h3>
                       <p>Paste the invite this site gives you into <code>vpnit ui</code> and click <strong>Connect</strong>.</p></div>
                   </div>
+                </section>
+
+                <section class="section" id="install">
+                  <h2 class="title">Get the <em>app</em></h2>
+                  <div class="card">%5$s</div>
                 </section>
 
                 <section class="section">
@@ -427,7 +504,7 @@ final class JoinServer implements AutoCloseable {
                     <a class="button mint" href="/login">Sign in or create an account</a>
                   </div>
                 </section>
-                """.formatted(cfg.maxDevices(), ICON_LOCK, ICON_KEY, ICON_ROUTE);
+                """.formatted(cfg.maxDevices(), ICON_LOCK, ICON_KEY, ICON_ROUTE, installSteps());
     }
 
     // Small inline icons (no images, so the strict Content-Security-Policy stays as it is).
@@ -491,7 +568,7 @@ final class JoinServer implements AutoCloseable {
                     <section class="card">
                       <h2>Add a device</h2>
                       <ol class="steps">
-                        <li>On the device, install vpnit and run <code>sudo vpnit ui</code>. Open the link it prints.</li>
+                        <li>On the device, install vpnit and start it (the last line opens a link to click):%s</li>
                         <li>Under <strong>Your key</strong>, click <strong>Generate my key</strong>, then <strong>Copy</strong>.</li>
                         <li>Paste the key here and give the device a name.</li>
                       </ol>
@@ -504,7 +581,7 @@ final class JoinServer implements AutoCloseable {
                         <button type="submit">Add device</button>
                       </form>
                     </section>
-                    """.formatted(esc(s.csrf())));
+                    """.formatted(installSteps(), esc(s.csrf())));
         }
         return b.toString();
     }
@@ -564,6 +641,9 @@ final class JoinServer implements AutoCloseable {
                   th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid #d8ceb6; white-space:nowrap; }
                   th { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
                   td form { margin:0; }
+                  pre.cmd { margin:0; font: 13px/1.6 var(--mono); background: var(--ink); color: #e9f7ef; border-radius:10px; padding:12px 14px;
+                          overflow-x:auto; white-space:pre; }
+                  li pre.cmd, li p { margin-top:8px; }
                   .invite { font: 13px/1.5 var(--mono); background:#fffdf7; border:2px dashed var(--ink); border-radius:10px; padding:12px; overflow-wrap:anywhere; user-select:all; }
                   .banner.err { background:#fde8e6; border:2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); color:var(--bad); border-radius:12px; padding:12px 14px; font-weight:600; }
                   a { color: var(--amber); }

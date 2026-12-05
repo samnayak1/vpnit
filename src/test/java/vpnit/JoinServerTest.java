@@ -29,6 +29,7 @@ class JoinServerTest {
     Path conf;
     FakeIdp idp;
     JoinServer web;
+    Path app;
     String base;
     final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
 
@@ -62,7 +63,9 @@ class JoinServerTest {
                 ServerConfig = %s
                 """.formatted(base, port, idp.issuer, FakeIdp.CLIENT_ID, FakeIdp.CLIENT_SECRET, conf));
         Oidc oidc = new Oidc(cfg.issuer(), cfg.clientId(), cfg.clientSecret(), HttpClient.newHttpClient(), Instant::now);
-        web = JoinServer.start(cfg, oidc, Instant::now);
+        app = dir.resolve("fake-vpnit-binary");
+        Files.write(app, "\u007fELF pretend binary".getBytes(StandardCharsets.UTF_8));
+        web = JoinServer.start(cfg, oidc, Instant::now, app);
     }
 
     @AfterEach
@@ -144,6 +147,18 @@ class JoinServerTest {
         assertTrue(r.headers().firstValue("Content-Security-Policy").orElseThrow().contains("default-src 'none'"));
         assertEquals("DENY", r.headers().firstValue("X-Frame-Options").orElseThrow());
         assertEquals(200, new Browser().get("/healthz").statusCode());
+    }
+
+    @Test
+    void offersTheAppWithItsChecksum() throws Exception {
+        var page = new Browser().get("/");
+        String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(app)));
+        assertTrue(page.body().contains(sha + "  vpnit\" | sha256sum -c"), page.body());
+        assertTrue(page.body().contains("curl -fLo vpnit " + base + JoinServer.DOWNLOAD_PATH));
+        var r = http.send(HttpRequest.newBuilder(URI.create(base + JoinServer.DOWNLOAD_PATH)).build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, r.statusCode());
+        assertArrayEquals(Files.readAllBytes(app), r.body());
+        assertTrue(r.headers().firstValue("Content-Disposition").orElseThrow().contains("vpnit"));
     }
 
     @Test
