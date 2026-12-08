@@ -72,6 +72,11 @@ class PortalServerTest {
         assertEquals(200, page.statusCode());
         assertTrue(page.body().contains("<title>vpnit portal</title>"));
         assertEquals("DENY", page.headers().firstValue("X-Frame-Options").orElseThrow());
+        assertFalse(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("unsafe-inline"));
+        for (String asset : new String[] {"/portal.js", "/polymorph/polymorph.js", "/polymorph/theme.css"}) {
+            var a = http.send(HttpRequest.newBuilder(URI.create(base() + asset)).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, a.statusCode(), asset);
+        }
         assertEquals(401, get(null).statusCode());
         assertEquals(401, get("nope").statusCode());
         var r = get(portal.token());

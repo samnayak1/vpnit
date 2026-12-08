@@ -1,232 +1,60 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-system="pop" data-palette="verdigris">
 <head>
+<script src="/polymorph/prepaint.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vpnit portal</title>
-<style>
-  :root {
-    --bg: #f4f6f8; --card: #ffffff; --fg: #18222c; --muted: #5d6b78; --line: #d4dbe2;
-    --accent: #0d7a6b; --accent-fg: #ffffff; --ok: #1a7f37; --warn: #9a6700; --bad: #c62828; --field: #ffffff;
-    --soft: #eef2f5;
-    --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1418; --card: #182027; --fg: #e3e9ee; --muted: #97a5b2; --line: #2f3b46;
-      --accent: #3cc4ad; --accent-fg: #062520; --ok: #4ac26b; --warn: #d9a43b; --bad: #ff6b6b; --field: #10171c;
-      --soft: #1e2831; color-scheme: dark;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }
-  main { max-width: 1040px; margin: 0 auto; padding: 28px 16px 64px; display: grid; gap: 18px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .brand { font: 700 22px/1 var(--mono); letter-spacing: -0.02em; }
-  .brand small { font: 400 13px var(--sans); color: var(--muted); margin-left: 8px; letter-spacing: 0; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
-          border: 1px solid var(--line); background: var(--card); font-size: 13px; font-weight: 600; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-  .on .dot { background: var(--ok); }
-  .off .dot { background: var(--bad); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 14px; min-width: 0; }
-  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-  h2 { margin: 0; font-size: 16px; }
-  p { margin: 0; }
-  .muted { color: var(--muted); font-size: 13px; }
-  .tablewrap { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
-  td.m { font-family: var(--mono); font-size: 13px; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-  .status .dot { width: 8px; height: 8px; }
-  .status.online .dot { background: var(--ok); }
-  .status.idle .dot { background: var(--warn); }
-  .empty { color: var(--muted); padding: 18px 0; }
-  form { display: grid; gap: 12px; max-width: 560px; }
-  label { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
-  .hint { font-weight: 400; color: var(--muted); font-size: 13px; }
-  input[type=text] { font: 14px var(--mono); padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line);
-                     background: var(--field); color: var(--fg); width: 100%; }
-  details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
-  details[open] summary { margin-bottom: 8px; }
-  button { font: 600 14px var(--sans); border-radius: 8px; padding: 9px 16px; cursor: pointer;
-           border: 1px solid var(--line); background: var(--card); color: var(--fg); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); justify-self: start; }
-  button:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .banner { border-radius: 10px; padding: 12px 14px; font-size: 14px; border: 1px solid; }
-  .banner.err { border-color: var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
-  .result { border: 1px solid var(--accent); border-radius: 10px; padding: 16px; display: grid; gap: 10px;
-            background: color-mix(in srgb, var(--accent) 6%, transparent); }
-  .invite { font: 13px/1.5 var(--mono); background: var(--field); border: 1px solid var(--line); border-radius: 8px;
-            padding: 10px; overflow-wrap: anywhere; user-select: all; }
-  .warn { color: var(--warn); font-size: 14px; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  code { font: 13px var(--mono); background: var(--soft); padding: 1px 4px; border-radius: 4px; }
-</style>
+<link rel="stylesheet" href="/polymorph/polymorph.css">
+<link rel="stylesheet" href="/polymorph/theme.css">
+<script type="module" src="/polymorph/polymorph.js"></script>
+<script type="module" src="/portal.js"></script>
 </head>
 <body>
-<main>
-  <header>
-    <div class="brand">vpnit<small>server portal</small></div>
-    <div id="pill" class="pill"><span class="dot"></span><span id="pillText">Loading…</span></div>
-  </header>
+<!-- Polymorph elements (poly-*) draw everything; portal.js fills them from /api/clients. Plain divs only show or hide parts. -->
+<poly-stack gap="6" p="6">
+  <poly-page-header title="vpnit portal" description="The VPN server's clients"></poly-page-header>
 
-  <div id="noToken" class="banner err" hidden>
-    This page needs its access token. Open the full link that <code>sudo vpnit portal</code> printed on the server.
-  </div>
-  <div id="error" class="banner err" hidden></div>
+  <div id="noToken" hidden></div>
+  <div id="error" hidden></div>
 
-  <section class="card">
-    <div class="card-head">
-      <h2>Clients <span id="count" class="muted"></span></h2>
-      <span id="store" class="muted"></span>
-    </div>
-    <div class="tablewrap">
-      <table>
-        <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Last handshake</th><th>Connected from</th><th>Received / sent</th><th>Added</th><th>Added by</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <p id="empty" class="empty" hidden>No clients yet. Add the first one below.</p>
-  </section>
+  <poly-card title="Clients">
+    <div slot="trailing" id="server"></div>
+    <poly-stack gap="4">
+      <div id="clients"></div>
+      <div id="store"></div>
+    </poly-stack>
+  </poly-card>
 
-  <section class="card">
-    <h2>Add a client</h2>
-    <form id="addForm" autocomplete="off">
-      <label for="name">Name <span class="hint">Letters, digits, <code>.</code> <code>_</code> <code>-</code>, e.g. laptop or alice-phone</span>
-        <input type="text" id="name" name="name" maxlength="32" required spellcheck="false"></label>
-      <details>
-        <summary>They already made their own key</summary>
-        <label for="publicKey">Their public key <span class="hint">From "Generate my key" in <code>vpnit ui</code>. The invite then contains no secret.</span>
-          <input type="text" id="publicKey" name="publicKey" spellcheck="false"></label>
-      </details>
-      <button id="addBtn" class="primary" type="submit">Add client</button>
-    </form>
+  <poly-card title="Add a client">
+    <poly-stack gap="5">
+      <form id="addForm" autocomplete="off">
+        <poly-stack gap="4">
+          <poly-form-field label="Name" description="Letters, digits, . _ and -, e.g. laptop or alice-phone" required>
+            <poly-input name="name" max-length="32" auto-complete="off"></poly-input>
+          </poly-form-field>
+          <poly-collapsible label="They already made their own key" keep-mounted>
+            <poly-stack gap="4" py="3">
+              <poly-form-field label="Their public key" description="From Generate my key in vpnit ui. The invite then contains no secret.">
+                <poly-input name="publicKey" auto-complete="off"></poly-input>
+              </poly-form-field>
+            </poly-stack>
+          </poly-collapsible>
+          <poly-inline><poly-button id="addBtn" type="submit" variant="solid" tone="accent" icon="add" label="Add client"></poly-button></poly-inline>
+        </poly-stack>
+      </form>
 
-    <div id="result" class="result" hidden>
-      <p><strong id="resName"></strong> gets address <strong id="resAddr" style="font-family:var(--mono)"></strong>. <span id="resStatus" class="muted"></span></p>
-      <p id="resSecret" class="warn" hidden>This invite contains the client's private key. Send it privately (not in a group chat or email thread),
-        and only once. It's shown only now.</p>
-      <p id="resPublic" class="muted" hidden>This invite contains no secret: the client keeps its own key.</p>
-      <div id="invite" class="invite"></div>
-      <div class="row">
-        <button id="copy" type="button">Copy invite</button>
-        <span class="muted">On their machine: <code>sudo vpnit ui</code> and paste it, or <code>sudo vpnit join '&lt;invite&gt;'</code>.</span>
+      <div id="result" hidden>
+        <poly-stack gap="3">
+          <div id="resText"></div>
+          <div id="resNote" hidden></div>
+          <div id="invite"></div>
+          <poly-text size="sm" tone="secondary">On their machine: run <poly-code>sudo vpnit ui</poly-code> and paste it,
+            or <poly-code>sudo vpnit join '&lt;invite&gt;'</poly-code>. If Copy doesn't work here, select the invite and copy it.</poly-text>
+        </poly-stack>
       </div>
-    </div>
-  </section>
-</main>
-
-<script>
-(() => {
-  "use strict";
-  const $ = (id) => document.getElementById(id);
-
-  let token = new URLSearchParams(location.hash.slice(1)).get("t");
-  try {
-    if (token) sessionStorage.setItem("vpnit-portal-token", token);
-    else token = sessionStorage.getItem("vpnit-portal-token");
-  } catch (e) { /* storage blocked: the token in memory still works */ }
-  if (location.hash) history.replaceState(null, "", location.pathname);
-
-  async function api(method, form) {
-    const opts = { method, headers: { "X-Vpnit-Token": token || "" } };
-    if (form) {
-      opts.headers["Content-Type"] = "application/x-www-form-urlencoded";
-      opts.body = new URLSearchParams(form).toString();
-    }
-    const res = await fetch("/api/clients", opts);
-    const data = await res.json().catch(() => ({ error: "unexpected response (" + res.status + ")" }));
-    if (res.status === 401) $("noToken").hidden = false;
-    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-    return data;
-  }
-
-  const td = (text, cls) => { const c = document.createElement("td"); if (cls) c.className = cls; c.textContent = text; return c; };
-  function ago(s) {
-    if (s == null) return "–";
-    if (s < 0) return "never";
-    if (s < 60) return s + " s ago";
-    if (s < 3600) return Math.floor(s / 60) + " min ago";
-    return Math.floor(s / 3600) + " h ago";
-  }
-  function bytes(b) {
-    if (b == null) return "–";
-    const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0;
-    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-    return (i ? b.toFixed(1) : b) + " " + u[i];
-  }
-
-  function render(d) {
-    $("pill").className = "pill " + (d.serverRunning ? "on" : "off");
-    $("pillText").textContent = d.serverRunning ? "Server running" : "Server not reachable";
-    $("store").textContent = "Stored in " + d.store;
-    $("count").textContent = "(" + d.clients.length + ")";
-    $("empty").hidden = d.clients.length > 0;
-    const body = $("rows");
-    body.replaceChildren();
-    for (const c of d.clients) {
-      const tr = document.createElement("tr");
-      tr.append(td(c.name), td(c.address, "m"));
-      const st = document.createElement("td");
-      const online = c.handshakeSecondsAgo != null && c.handshakeSecondsAgo >= 0 && c.handshakeSecondsAgo < 180;
-      const label = c.handshakeSecondsAgo == null ? "unknown" : online ? "online" : c.handshakeSecondsAgo < 0 ? "never connected" : "idle";
-      st.innerHTML = '<span class="status ' + (online ? "online" : "idle") + '"><span class="dot"></span><span></span></span>';
-      st.querySelector("span span:last-child").textContent = label;
-      tr.append(st, td(ago(c.handshakeSecondsAgo)), td(c.endpoint || "–", "m"),
-        td(c.rxBytes == null ? "–" : bytes(c.rxBytes) + " / " + bytes(c.txBytes)),
-        td(c.addedAt ? c.addedAt.replace("T", " ").replace("Z", " UTC") : "–"), td(c.ownerEmail || "admin"));
-      body.append(tr);
-    }
-  }
-
-  function showError(msg) { $("error").hidden = !msg; $("error").textContent = msg || ""; }
-
-  async function refresh() {
-    try { render(await api("GET")); showError(""); } catch (e) { showError(e.message); }
-  }
-
-  $("addForm").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    $("addBtn").disabled = true;
-    try {
-      const r = await api("POST", { name: $("name").value.trim(), publicKey: $("publicKey").value.trim() });
-      $("resName").textContent = r.name;
-      $("resAddr").textContent = r.address;
-      $("resStatus").textContent = r.status;
-      $("resSecret").hidden = !r.secret;
-      $("resPublic").hidden = r.secret;
-      $("invite").textContent = r.invite;
-      $("result").hidden = false;
-      $("copy").textContent = "Copy invite";
-      $("name").value = ""; $("publicKey").value = "";
-      showError("");
-      refresh();
-    } catch (e) {
-      showError(e.message);
-    } finally {
-      $("addBtn").disabled = false;
-    }
-  });
-
-  $("copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("invite").textContent); $("copy").textContent = "Copied"; }
-    catch (e) {
-      // Plain http:// on a non-localhost address isn't a "secure context", so the clipboard API may be unavailable.
-      const r = document.createRange(); r.selectNodeContents($("invite"));
-      getSelection().removeAllRanges(); getSelection().addRange(r); $("copy").textContent = "Selected: press Ctrl+C";
-    }
-  });
-
-  if (!token) { $("noToken").hidden = false; $("pillText").textContent = "No access"; return; }
-  refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
-})();
-</script>
+    </poly-stack>
+  </poly-card>
+</poly-stack>
 </body>
 </html>

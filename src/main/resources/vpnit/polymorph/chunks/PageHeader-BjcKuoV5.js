@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./PageHeader-CtFRaark.js";var n={tag:`poly-page-header`,member:`PageHeader`,props:{backLabel:`string`,description:`string`,title:`string`},events:{onBack:{type:`poly-back`,listened:!0}},slots:[`actions`,`titleEdit`]},r=e(n,t);export{r as PolyPageHeader,n as definition};

@@ -793,6 +793,21 @@
       "glob": "vpnit/ui/index.html"
     },
     {
+      "glob": "vpnit/ui/ui.js"
+    },
+    {
+      "glob": "vpnit/portal/portal.js"
+    },
+    {
+      "glob": "vpnit/polymorph/*.js"
+    },
+    {
+      "glob": "vpnit/polymorph/*.css"
+    },
+    {
+      "glob": "vpnit/polymorph/chunks/*.js"
+    },
+    {
       "module": "java.base",
       "glob": "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm"
     },

@@ -1,0 +1,1 @@
+function e(e){return e.ownerDocument.defaultView?.getComputedStyle(e).direction===`rtl`?`ArrowRight`:`ArrowLeft`}export{e as t};

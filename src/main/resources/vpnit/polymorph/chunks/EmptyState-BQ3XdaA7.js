@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./EmptyState-Cwpymq2a.js";var n={tag:`poly-empty-state`,member:`EmptyState`,props:{description:`string`,headingLevel:`number`,icon:`string`,title:`string`},events:{},slots:[`action`,`secondaryAction`]},r=e(n,t);export{r as PolyEmptyState,n as definition};

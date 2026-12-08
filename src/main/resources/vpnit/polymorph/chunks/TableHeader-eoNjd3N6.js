@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./TableHeader-_X8kqiao.js";var n={tag:`poly-table-header`,member:`TableHeader`,props:{numeric:`boolean`,sortable:`boolean`,sortDirection:`string`},events:{onSort:{type:`poly-sort`}},slots:[`children`,`end`],structural:!0,within:`poly-table`},r=e(n,t);export{r as PolyTableHeader,n as definition};

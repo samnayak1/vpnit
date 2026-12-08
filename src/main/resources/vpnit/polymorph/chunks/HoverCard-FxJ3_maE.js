@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./HoverCard-IUqh-in5.js";var n={tag:`poly-hover-card`,member:`HoverCard`,props:{align:`string`,defaultOpen:`boolean`,side:`string`},events:{},slots:[`children`,`content`],overlays:[`content`]},r=e(n,t);export{r as PolyHoverCard,n as definition};

@@ -1,0 +1,1 @@
+import{n as e,t}from"./time-text-hg1HrFub.js";function n(e){return Number.isFinite(e)&&e>0?Math.floor(e):0}function r(e,r){return t(n(e),r)}function i(t,r){return e(n(t),r)}var a=`[data-member="audio-player"] audio`;function o(e){e.ownerDocument.querySelectorAll(a).forEach(t=>{t!==e&&!t.paused&&t.pause()})}export{o as n,i as r,r as t};

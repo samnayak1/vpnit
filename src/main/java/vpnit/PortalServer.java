@@ -173,11 +173,15 @@ final class PortalServer implements AutoCloseable {
             String path = ex.getRequestURI().getPath();
             String method = ex.getRequestMethod();
             if (path.equals("/") && method.equals("GET")) {
-                rh.set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                        + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+                rh.set("Content-Security-Policy", UiServer.CSP);
                 UiServer.send(ex, 200, "text/html; charset=utf-8", page());
                 return;
             }
+            if (path.equals("/portal.js")) {
+                Assets.serve(ex, "/vpnit/portal/portal.js", false);
+                return;
+            }
+            if (Assets.servePolymorph(ex, path)) return;
             if (!path.equals("/api/clients")) {
                 UiServer.send(ex, 404, "text/plain", "not found");
                 return;

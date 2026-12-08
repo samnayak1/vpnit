@@ -1,0 +1,1 @@
+function e(e){let t=t=>e.patch?.[t]??e[t],n=e=>e===void 0?void 0:String(e);return{"data-gap":n(t(`gap`)),"data-p":n(t(`p`)),"data-px":n(t(`px`)),"data-py":n(t(`py`))}}var t={layout:`_layout_1ucgy_25`,stack:`_stack_1ucgy_329`,inline:`_inline_1ucgy_334`,grid:`_grid_1ucgy_376`};export{e as n,t};

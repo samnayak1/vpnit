@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Citation-s3G35ElX.js";var n={tag:`poly-citation`,member:`Citation`,props:{index:`number`,source:`json`},events:{onNavigate:{type:`poly-navigate`,listened:!0}},slots:[]},r=e(n,t);export{r as PolyCitation,n as definition};

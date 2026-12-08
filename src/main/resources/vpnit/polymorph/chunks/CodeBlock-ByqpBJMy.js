@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./CodeBlock-CblTl_v4.js";var n={tag:`poly-code-block`,member:`CodeBlock`,props:{copiedLabel:`string`,copyable:`boolean`,copyLabel:`string`,label:`string`,language:`string`},events:{},slots:[`children`]},r=e(n,t);export{r as PolyCodeBlock,n as definition};

@@ -1,0 +1,1 @@
+function e(e,t){let n=e?.labels;if(!(n==null||n.length===0))return Array.from(n).map((e,n)=>(e.id===``&&(e.id=`${t}-label-${n}`),e.id)).join(` `)}export{e as t};

@@ -157,11 +157,15 @@ final class UiServer implements AutoCloseable {
             String path = ex.getRequestURI().getPath();
             String method = ex.getRequestMethod();
             if (path.equals("/") && method.equals("GET")) {
-                rh.set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                        + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+                rh.set("Content-Security-Policy", CSP);
                 send(ex, 200, "text/html; charset=utf-8", page());
                 return;
             }
+            if (path.equals("/ui.js")) {
+                Assets.serve(ex, "/vpnit/ui/ui.js", false);
+                return;
+            }
+            if (Assets.servePolymorph(ex, path)) return;
             if (!path.startsWith("/api/")) {
                 send(ex, 404, "text/plain", "not found");
                 return;
@@ -359,6 +363,10 @@ final class UiServer implements AutoCloseable {
         }
         return m;
     }
+
+    /** For the page and its scripts: everything from this origin, nothing inline. */
+    static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+            + "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     private static byte[] pageBytes;
 

@@ -1,0 +1,1 @@
+import"./src-BhYvsz_l.js";import{r as e}from"./css-vars-DeZ4TCna.js";function t(t){if(t===null)return null;let n=getComputedStyle(t).getPropertyValue(e(`chart.cap`)),r=Number.parseInt(n,10);return Number.isFinite(r)&&r>0?r:null}export{t};

@@ -1,0 +1,1 @@
+import{$ as e,nt as t,q as n,st as r,tt as i}from"./element-CMj0B_j4.js";function a(a,o,s){let c=!0,l=!0;e()!==null&&t(()=>{l=!1});let u=!1,d=()=>{u||(u=!0,queueMicrotask(()=>{u=!1,l&&o()}))},f=r(a);n(i(a,e=>{if(c){c=!1,s&&o(),Object.is(e,f)||d();return}d()}))}function o(e){queueMicrotask(e)}export{a as n,o as t};

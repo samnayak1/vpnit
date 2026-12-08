@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Progress-CSUFg3Da.js";var n={tag:`poly-progress`,member:`Progress`,props:{label:`string`,shape:`string`,size:`string`,tone:`string`,value:`number`},events:{},slots:[]},r=e(n,t);export{r as PolyProgress,n as definition};

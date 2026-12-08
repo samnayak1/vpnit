@@ -1,0 +1,1 @@
+import{B as e,C as t,F as n,N as r,Y as i,v as a}from"./element-CMj0B_j4.js";var o={code:`_code_evozg_7`},s=e(`<code data-member=code>`);function c(e){let c=a(e);return t(()=>(()=>{var e=s();return n(e,()=>c.children),i(()=>r(e,o.code)),e})())}export{c as t};

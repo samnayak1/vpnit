@@ -1,0 +1,1 @@
+import{A as e}from"./normalize-props-BnU9S5ZR.js";var t=new WeakMap;function n(n){return t.has(n)||t.set(n,e(n).getComputedStyle(n)),t.get(n)}export{n as t};

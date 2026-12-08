@@ -1,0 +1,1 @@
+import{n as e}from"./trigger-anchor-DrEDm4zs.js";var t=t=>e(t,{focusIn:`onFocusIn`,focusOut:`onFocusOut`});export{t};

@@ -1,0 +1,1 @@
+function e(e){if(e)try{if(e.ownerDocument.activeElement!==e)return;let t=e.value.length;e.setSelectionRange(t,t)}catch{}}export{e as t};

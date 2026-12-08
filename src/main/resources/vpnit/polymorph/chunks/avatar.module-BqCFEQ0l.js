@@ -1,0 +1,1 @@
+var e={avatar:`_avatar_1rjef_6`,image:`_image_1rjef_20 _fadeIn_lkjqs_92`,initials:`_initials_1rjef_31`,group:`_group_1rjef_112`,surplus:`_surplus_1rjef_122`};export{e as t};

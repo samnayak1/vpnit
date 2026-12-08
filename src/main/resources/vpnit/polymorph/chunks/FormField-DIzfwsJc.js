@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./FormField-Dh9F00QX.js";var n={tag:`poly-form-field`,member:`FormField`,props:{description:`string`,error:`string`,errorPresentation:`string`,id:`string`,label:`string`,required:`boolean`},events:{},slots:[`children`,`labelEnd`]},r=e(n,t);export{r as PolyFormField,n as definition};

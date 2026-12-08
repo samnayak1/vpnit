@@ -144,7 +144,15 @@ class JoinServerTest {
         var r = new Browser().get("/");
         assertEquals(200, r.statusCode());
         assertTrue(r.body().contains("Sign in or create an account"));
-        assertTrue(r.headers().firstValue("Content-Security-Policy").orElseThrow().contains("default-src 'none'"));
+        String csp = r.headers().firstValue("Content-Security-Policy").orElseThrow();
+        assertTrue(csp.contains("default-src 'none'") && csp.contains("script-src 'self'"), csp);
+        assertFalse(csp.contains("unsafe-inline"), csp);
+        assertTrue(r.body().contains("<script type=\"module\" src=\"/polymorph/polymorph.js\"></script>"));
+        assertFalse(r.body().contains("<style"), "the theme styles the page");
+        var poly = new Browser().get("/polymorph/polymorph.css");
+        assertEquals(200, poly.statusCode());
+        assertTrue(poly.headers().firstValue("Content-Type").orElseThrow().startsWith("text/css"));
+        assertEquals(404, new Browser().get("/polymorph/../healthz.js").statusCode());
         assertEquals("DENY", r.headers().firstValue("X-Frame-Options").orElseThrow());
         assertEquals(200, new Browser().get("/healthz").statusCode());
         var head = http.send(HttpRequest.newBuilder(URI.create(base + "/favicon.ico")).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),

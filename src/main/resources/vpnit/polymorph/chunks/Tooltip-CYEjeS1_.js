@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import{t}from"./Tooltip-C1eGt9eD.js";import"./src-CUCw8q6p.js";var n={tag:`poly-tooltip`,member:`Tooltip`,props:{align:`string`,content:`string`,defaultOpen:`boolean`,side:`string`},events:{},slots:[`children`]},r=e(n,t);export{r as PolyTooltip,n as definition};

@@ -1,0 +1,1 @@
+var e={axis:`_axis_15gy8_8`,tick:`_tick_15gy8_23`,name:`_name_15gy8_77`};export{e as t};

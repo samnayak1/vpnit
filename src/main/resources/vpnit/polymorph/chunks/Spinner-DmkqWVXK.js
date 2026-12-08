@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Spinner-DzidZcXf.js";var n={tag:`poly-spinner`,member:`Spinner`,props:{label:`string`,size:`string`},events:{},slots:[]},r=e(n,t);export{r as PolySpinner,n as definition};

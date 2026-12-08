@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import{t}from"./Sparkline-D76Nv7Ou.js";import"./src-CUCw8q6p.js";var n={tag:`poly-sparkline`,member:`Sparkline`,props:{data:`json`,label:`string`,size:`string`},events:{},slots:[]},r=e(n,t);export{r as PolySparkline,n as definition};

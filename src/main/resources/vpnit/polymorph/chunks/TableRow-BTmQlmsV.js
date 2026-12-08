@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import{t}from"./TableRow-CNJ3Vy9G.js";import"./src-CUCw8q6p.js";var n={tag:`poly-table-row`,member:`TableRow`,props:{interactive:`boolean`,selected:`boolean`},events:{onClick:{type:`poly-click`,listened:!0}},slots:[`children`],structural:!0,within:`poly-table`},r=e(n,t);export{r as PolyTableRow,n as definition};

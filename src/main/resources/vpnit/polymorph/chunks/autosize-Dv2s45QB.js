@@ -1,0 +1,1 @@
+function e(e){e.style.height=``;let t=e.getBoundingClientRect().height;e.style.height=`auto`;let n=e.scrollHeight+e.offsetHeight-e.clientHeight;e.style.height=`${Math.max(n,t)}px`}export{e as t};

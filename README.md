@@ -62,3 +62,11 @@ Without a browser: `sudo ./vpnit join '<invite>'`, then `sudo ./vpnit up /etc/vp
 For running the server on AWS (firewall, NAT, systemd service), see [deploy/EC2.md](deploy/EC2.md).
 It also covers an optional sign-up site (`vpnit web`): people sign in with Amazon Cognito, you approve them, and they
 add their own devices.
+
+## Web pages
+
+The three pages (`vpnit ui`, `vpnit portal` and the sign-up site) are built with
+[Polymorph](https://github.com/metamorph-labs/polymorph) (MIT), a design system of `poly-*` custom elements. Its files are
+bundled in `src/main/resources/vpnit/polymorph/` and served by each page's own server, so the pages load nothing from
+other sites and their Content-Security-Policy allows no inline script or style. To move to another Polymorph release:
+`scripts/polymorph-update.sh <version>` (needs Node).

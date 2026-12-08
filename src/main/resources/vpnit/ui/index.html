@@ -1,273 +1,83 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-system="pop" data-palette="verdigris">
 <head>
+<script src="/polymorph/prepaint.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vpnit</title>
-<style>
-  :root {
-    --bg: #f4f6f8; --card: #ffffff; --fg: #18222c; --muted: #5d6b78; --line: #d4dbe2;
-    --accent: #0d7a6b; --accent-fg: #ffffff; --ok: #1a7f37; --warn: #9a6700; --bad: #c62828;
-    --field: #ffffff;
-    --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1418; --card: #182027; --fg: #e3e9ee; --muted: #97a5b2; --line: #2f3b46;
-      --accent: #3cc4ad; --accent-fg: #062520; --ok: #4ac26b; --warn: #d9a43b; --bad: #ff6b6b;
-      --field: #10171c; color-scheme: dark;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }
-  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; display: grid; gap: 18px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .brand { font: 700 22px/1 var(--mono); letter-spacing: -0.02em; }
-  .brand small { font: 400 13px var(--sans); color: var(--muted); margin-left: 8px; letter-spacing: 0; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
-          border: 1px solid var(--line); background: var(--card); font-size: 13px; font-weight: 600; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-  .pill.on .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
-  .pill.wait .dot { background: var(--warn); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 14px; }
-  h2 { margin: 0; font-size: 16px; }
-  p { margin: 0; }
-  .muted { color: var(--muted); font-size: 14px; }
-  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  button { font: 600 14px var(--sans); border-radius: 8px; padding: 9px 16px; cursor: pointer;
-           border: 1px solid var(--line); background: var(--card); color: var(--fg); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-  button.danger { background: transparent; border-color: var(--bad); color: var(--bad); }
-  button.big { font-size: 16px; padding: 12px 26px; min-width: 160px; }
-  button:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 14px; }
-  dt { color: var(--muted); }
-  dd { margin: 0; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-  .tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
-  .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-  label { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
-  label span.hint { font-weight: 400; color: var(--muted); font-size: 13px; }
-  input[type=text], textarea { font: 13px var(--mono); padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line);
-                               background: var(--field); color: var(--fg); width: 100%; }
-  textarea { min-height: 84px; resize: vertical; }
-  fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
-  legend { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-  .choice { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; grid-template-columns: none; }
-  .choice input { margin-top: 4px; }
-  .key { font: 13px var(--mono); background: var(--field); border: 1px solid var(--line); border-radius: 8px;
-         padding: 9px 10px; overflow-wrap: anywhere; flex: 1 1 280px; min-width: 0; }
-  .banner { border-radius: 10px; padding: 12px 14px; font-size: 14px; border: 1px solid; }
-  .banner.err { border-color: var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
-  .banner.note { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-  details > summary { cursor: pointer; font-weight: 600; }
-  details[open] > summary { margin-bottom: 14px; }
-  @media (prefers-reduced-motion: no-preference) { button { transition: filter .15s; } button:hover:not(:disabled) { filter: brightness(1.06); } }
-</style>
+<link rel="stylesheet" href="/polymorph/polymorph.css">
+<link rel="stylesheet" href="/polymorph/theme.css">
+<script type="module" src="/polymorph/polymorph.js"></script>
+<script type="module" src="/ui.js"></script>
 </head>
 <body>
-<main>
-  <header>
-    <div class="brand">vpnit<small>local control</small></div>
-    <div id="pill" class="pill"><span class="dot"></span><span id="pillText">Loading…</span></div>
-  </header>
+<!-- Polymorph elements (poly-*) draw everything; ui.js fills them from /api/state. Plain divs only show or hide parts. -->
+<poly-stack gap="6" p="6">
+  <poly-page-header title="vpnit" description="Local control for this device"></poly-page-header>
 
-  <div id="noToken" class="banner err" hidden>
-    This page needs the access token. Open the full link that <code>sudo vpnit ui</code> printed in your terminal.
+  <div id="noToken" hidden></div>
+  <div id="error" hidden></div>
+  <div id="notice" hidden></div>
+
+  <div id="connWrap" hidden>
+    <poly-card title="Connection">
+      <div slot="trailing" id="status"></div>
+      <poly-stack gap="5">
+        <poly-description-list id="details" orientation="horizontal" items="[]"></poly-description-list>
+        <poly-inline gap="3" wrap>
+          <poly-button id="toggle" variant="solid" tone="accent" size="lg" icon="connect" label="Connect"></poly-button>
+          <div id="changeWrap"><poly-button id="change" variant="outline" tone="neutral" size="lg" icon="settings" label="Change setup"></poly-button></div>
+        </poly-inline>
+      </poly-stack>
+    </poly-card>
   </div>
-  <div id="error" class="banner err" hidden></div>
-  <div id="notice" class="banner note" hidden></div>
 
-  <section class="card" id="connCard" hidden>
-    <div class="row" style="justify-content: space-between">
-      <h2>Connection</h2>
-      <button id="toggle" class="big primary" type="button">Connect</button>
-    </div>
-    <dl>
-      <dt>Server</dt><dd id="server">–</dd>
-      <dt>Your VPN address</dt><dd id="address">–</dd>
-      <dt>Routes</dt><dd id="mode">–</dd>
-      <dt>Last handshake</dt><dd id="handshake">–</dd>
-      <dt>Received / sent</dt><dd id="traffic">–</dd>
-    </dl>
-  </section>
+  <div id="setupWrap">
+  <poly-card id="setupCard" title="Set up">
+    <poly-stack gap="5">
+      <poly-tabs id="tabs" default-value="invite" keep-mounted
+                 tabs='[{"value":"invite","label":"Invite code"},{"value":"manual","label":"Enter details"}]'>
+        <poly-tabs-content value="invite">
+          <poly-stack gap="4" py="4">
+            <poly-form-field label="Invite code" description="From the sign-up site or your server admin. Starts with vpnit1:">
+              <poly-textarea name="invite" rows="3" placeholder="vpnit1:…"></poly-textarea>
+            </poly-form-field>
+          </poly-stack>
+        </poly-tabs-content>
+        <poly-tabs-content value="manual">
+          <poly-stack gap="4" py="4">
+            <poly-form-field label="Server address" description="IP or hostname and port, e.g. 203.0.113.7:51820">
+              <poly-input name="endpoint" auto-complete="off"></poly-input>
+            </poly-form-field>
+            <poly-form-field label="Server public key" description="From sudo vpnit status on the server">
+              <poly-input name="serverKey" auto-complete="off"></poly-input>
+            </poly-form-field>
+            <poly-form-field label="Your VPN address" description="The one the admin gave you, with prefix, e.g. 10.99.0.2/24">
+              <poly-input name="myAddress" auto-complete="off"></poly-input>
+            </poly-form-field>
+          </poly-stack>
+        </poly-tabs-content>
+      </poly-tabs>
+      <poly-form-field label="What goes through the VPN?">
+        <poly-choice-card mode="single" columns="2" label="What goes through the VPN?" value="split"
+          options='[{"value":"split","label":"Only the VPN network","description":"Reach the server and other devices. Your normal internet is unchanged."},
+                    {"value":"full","label":"All my traffic","description":"Websites see the server&#39;s address instead of yours."}]'></poly-choice-card>
+      </poly-form-field>
+      <poly-inline><poly-button id="save" variant="solid" tone="accent" label="Save"></poly-button></poly-inline>
+    </poly-stack>
+  </poly-card>
+  </div>
 
-  <section class="card" id="setupCard">
-    <details id="setupDetails" open>
-      <summary id="setupTitle">Set up</summary>
-      <div style="display: grid; gap: 16px">
-        <div class="tabs" role="tablist">
-          <button class="tab" role="tab" id="tabInvite" aria-selected="true" type="button">Invite code</button>
-          <button class="tab" role="tab" id="tabManual" aria-selected="false" type="button">Enter details</button>
-        </div>
-
-        <div id="paneInvite" style="display: grid; gap: 12px">
-          <label for="invite">Invite code
-            <span class="hint">From your server admin (<code>vpnit peer add &lt;name&gt;</code>). Starts with <code>vpnit1:</code></span>
-            <textarea id="invite" spellcheck="false" autocomplete="off" placeholder="vpnit1:…"></textarea>
-          </label>
-        </div>
-
-        <div id="paneManual" style="display: grid; gap: 12px" hidden>
-          <label for="endpoint">Server address <span class="hint">IP or hostname and port, e.g. 203.0.113.7:51820</span>
-            <input type="text" id="endpoint" spellcheck="false" autocomplete="off"></label>
-          <label for="serverKey">Server public key <span class="hint">From <code>sudo vpnit status</code> on the server</span>
-            <input type="text" id="serverKey" spellcheck="false" autocomplete="off"></label>
-          <label for="myAddress">Your VPN address <span class="hint">The one the admin gave you, with prefix, e.g. 10.99.0.2/24</span>
-            <input type="text" id="myAddress" spellcheck="false" autocomplete="off"></label>
-        </div>
-
-        <fieldset>
-          <legend>What goes through the VPN?</legend>
-          <label class="choice"><input type="radio" name="mode" id="modeSplit" value="split" checked>
-            <span>Only the VPN network <span class="hint">(reach the server and other clients; your normal internet is unchanged)</span></span></label>
-          <label class="choice"><input type="radio" name="mode" id="modeFull" value="full">
-            <span>All my traffic <span class="hint">(websites see the server's address instead of yours)</span></span></label>
-        </fieldset>
-        <div class="row"><button id="save" class="primary" type="button">Save</button></div>
+  <poly-card title="Your key">
+    <poly-stack gap="4">
+      <poly-text tone="secondary">Your private key stays on this machine. The sign-up site and the server admin only ever need your public key.</poly-text>
+      <div id="key"></div>
+      <div id="genkeyWrap" hidden>
+        <poly-inline><poly-button id="genkey" variant="solid" tone="accent" icon="key" label="Generate my key"></poly-button></poly-inline>
       </div>
-    </details>
-  </section>
-
-  <section class="card">
-    <h2>Your key</h2>
-    <p class="muted" id="keyHelp">Your private key stays on this machine. The server admin only ever needs your public key.</p>
-    <div class="row">
-      <div class="key" id="pubkey">No key yet</div>
-      <button id="copy" type="button" hidden>Copy</button>
-      <button id="genkey" type="button" hidden>Generate my key</button>
-    </div>
-    <p class="muted" id="configPath"></p>
-  </section>
-</main>
-
-<script>
-(() => {
-  "use strict";
-  const $ = (id) => document.getElementById(id);
-
-  // The token arrives in the URL fragment (never sent to servers or logged). Keep it for reloads, then hide it.
-  let token = new URLSearchParams(location.hash.slice(1)).get("t");
-  try {
-    if (token) sessionStorage.setItem("vpnit-token", token);
-    else token = sessionStorage.getItem("vpnit-token");
-  } catch (e) { /* storage blocked: the token in this tab's memory still works */ }
-  if (location.hash) history.replaceState(null, "", location.pathname);
-
-  let state = null;
-  let busy = false;
-
-  async function api(path, form) {
-    const opts = { method: form ? "POST" : "GET", headers: { "X-Vpnit-Token": token || "" } };
-    if (form) {
-      opts.headers["Content-Type"] = "application/x-www-form-urlencoded";
-      opts.body = new URLSearchParams(form).toString();
-    }
-    const res = await fetch(path, opts);
-    const data = await res.json().catch(() => ({ error: "unexpected response (" + res.status + ")" }));
-    if (res.status === 401) { $("noToken").hidden = false; throw new Error(data.error); }
-    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-    return data;
-  }
-
-  function ago(s) {
-    if (s < 0) return "never";
-    if (s < 60) return s + " s ago";
-    return Math.floor(s / 60) + " min " + (s % 60) + " s ago";
-  }
-  function bytes(b) {
-    if (b == null) return "–";
-    const u = ["B", "KiB", "MiB", "GiB"]; let i = 0;
-    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-    return (i ? b.toFixed(1) : b) + " " + u[i];
-  }
-  function show(el, text) { el.hidden = !text; el.textContent = text || ""; }
-
-  function render(s) {
-    state = s;
-    const pill = $("pill");
-    pill.className = "pill";
-    if (s.connected && s.handshakeSecondsAgo >= 0 && s.handshakeSecondsAgo < 180) {
-      pill.classList.add("on"); $("pillText").textContent = "Connected";
-    } else if (s.connected) {
-      pill.classList.add("wait"); $("pillText").textContent = "Connecting…";
-    } else {
-      $("pillText").textContent = s.configured ? "Disconnected" : "Not set up";
-    }
-
-    $("connCard").hidden = !s.configured;
-    $("server").textContent = s.serverEndpoint || "–";
-    $("address").textContent = s.address || "–";
-    $("mode").textContent = s.mode === "full" ? "All traffic" : s.mode === "split" ? "VPN network only" : "–";
-    $("handshake").textContent = s.connected ? ago(s.handshakeSecondsAgo ?? -1) : "–";
-    $("traffic").textContent = s.connected ? bytes(s.rxBytes) + " / " + bytes(s.txBytes) : "–";
-
-    const t = $("toggle");
-    t.textContent = s.connected ? "Disconnect" : "Connect";
-    t.className = "big " + (s.connected ? "danger" : "primary");
-    t.disabled = busy;
-
-    $("setupTitle").textContent = s.configured ? "Change setup" : "Set up";
-    if (s.configured && !$("setupDetails").dataset.touched) $("setupDetails").open = false;
-    // Reflect the saved mode until the user starts editing the setup.
-    if (s.mode && !$("setupDetails").dataset.touched) $(s.mode === "full" ? "modeFull" : "modeSplit").checked = true;
-
-    $("pubkey").textContent = s.publicKey || "No key yet";
-    $("copy").hidden = !s.publicKey;
-    $("genkey").hidden = !!s.publicKey;
-    $("configPath").textContent = "Config file: " + s.configPath;
-
-    show($("error"), s.error || (s.configError ? "The config file can't be read: " + s.configError : ""));
-    show($("notice"), s.notice);
-  }
-
-  async function act(path, form) {
-    busy = true; if (state) render(state);
-    try { render(await api(path, form)); }
-    catch (e) { show($("error"), e.message); }
-    finally { busy = false; if (state) render(state); }
-  }
-
-  $("toggle").addEventListener("click", () => act(state && state.connected ? "/api/disconnect" : "/api/connect", {}));
-  $("genkey").addEventListener("click", () => act("/api/key", {}));
-  $("copy").addEventListener("click", async () => {
-    const text = $("pubkey").textContent;
-    try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
-    catch (e) { const r = document.createRange(); r.selectNodeContents($("pubkey")); getSelection().removeAllRanges(); getSelection().addRange(r); $("copy").textContent = "Press Ctrl+C"; }
-    setTimeout(() => { $("copy").textContent = "Copy"; }, 2000);
-  });
-
-  function selectTab(invite) {
-    $("tabInvite").setAttribute("aria-selected", String(invite));
-    $("tabManual").setAttribute("aria-selected", String(!invite));
-    $("paneInvite").hidden = !invite;
-    $("paneManual").hidden = invite;
-  }
-  $("tabInvite").addEventListener("click", () => selectTab(true));
-  $("tabManual").addEventListener("click", () => selectTab(false));
-  // A real click, not the "toggle" event: Chromium fires "toggle" once on load for <details open>.
-  $("setupTitle").addEventListener("click", () => { $("setupDetails").dataset.touched = "1"; });
-
-  $("save").addEventListener("click", () => {
-    const mode = $("modeFull").checked ? "full" : "split";
-    const form = $("paneInvite").hidden
-      ? { endpoint: $("endpoint").value, server: $("serverKey").value, address: $("myAddress").value, mode }
-      : { invite: $("invite").value, mode };
-    act("/api/setup", form).then(() => { if (!$("error").textContent) $("invite").value = ""; });
-  });
-
-  async function poll() {
-    if (!document.hidden && !busy) {
-      try { render(await api("/api/state")); } catch (e) { /* shown via banners */ }
-    }
-    setTimeout(poll, 2000);
-  }
-  if (!token) { $("noToken").hidden = false; $("pillText").textContent = "No access"; }
-  else poll();
-})();
-</script>
+      <div id="configPath"></div>
+    </poly-stack>
+  </poly-card>
+</poly-stack>
 </body>
 </html>

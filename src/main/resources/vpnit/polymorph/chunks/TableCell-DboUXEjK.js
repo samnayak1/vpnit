@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./TableCell-BWd2evhe.js";var n={tag:`poly-table-cell`,member:`TableCell`,props:{numeric:`boolean`},events:{},slots:[`children`],structural:!0,within:`poly-table`},r=e(n,t);export{r as PolyTableCell,n as definition};

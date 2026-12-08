@@ -1,0 +1,1 @@
+import{gt as e}from"./normalize-props-BnU9S5ZR.js";function t(t,n,r){let i=[],a;return o=>{let s=t(o);return s.length!==i.length||s.some((t,n)=>!e(i[n],t))?(i=s,a=n(s,o),r?.onChange?.(a),a):a}}export{t};

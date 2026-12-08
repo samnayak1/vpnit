@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Separator-dqXCKrQi.js";var n={tag:`poly-separator`,member:`Separator`,props:{label:`string`,orientation:`string`},events:{},slots:[]},r=e(n,t);export{r as PolySeparator,n as definition};

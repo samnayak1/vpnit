@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Text-DeyCppNu.js";var n={tag:`poly-text`,member:`Text`,props:{lines:`number`,size:`string`,tone:`string`},events:{},slots:[`children`]},r=e(n,t);export{r as PolyText,n as definition};

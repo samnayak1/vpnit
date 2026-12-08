@@ -1,0 +1,1 @@
+import{$ as e,Z as t,at as n,nt as r,rt as i}from"./element-CMj0B_j4.js";var a={phone:`(width < 30rem)`};function o(o){let s=a[o],[c,l]=t(!n.context&&typeof window<`u`&&window.matchMedia(s).matches),u=null,d=()=>l(u?.matches??!1);return i(()=>{u=window.matchMedia(s),d(),u.addEventListener(`change`,d)}),e()!==null&&r(()=>u?.removeEventListener(`change`,d)),c}export{o as t};

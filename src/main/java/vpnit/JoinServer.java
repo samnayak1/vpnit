@@ -119,14 +119,18 @@ final class JoinServer implements AutoCloseable {
             h.set("X-Content-Type-Options", "nosniff");
             h.set("Referrer-Policy", "same-origin");
             h.set("Cache-Control", "no-store");
-            h.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'");
+            // No form-action: signing out redirects to the identity provider.
+            h.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                    + "font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
             if (cfg.secure()) h.set("Strict-Transport-Security", "max-age=31536000");
 
             if (!cfg.host().equalsIgnoreCase(ex.getRequestHeaders().getFirst("Host"))) {
                 UiServer.send(ex, 400, "text/plain", "unexpected Host header");
                 return;
             }
-            String route = ex.getRequestMethod() + " " + ex.getRequestURI().getPath();
+            String path = ex.getRequestURI().getPath();
+            if (Assets.servePolymorph(ex, path)) return;
+            String route = ex.getRequestMethod() + " " + path;
             try {
                 switch (route) {
                     case "GET /" -> home(ex);
@@ -137,14 +141,14 @@ final class JoinServer implements AutoCloseable {
                     case "POST /devices/remove" -> removeDevice(ex);
                     case "GET /healthz" -> UiServer.send(ex, 200, "text/plain", "ok");
                     case "GET " + DOWNLOAD_PATH -> sendBinary(ex);
-                    default -> page(ex, 404, "Not found", "<p>There's nothing here. <a href=\"/\">Go to the start page</a>.</p>");
+                    default -> page(ex, 404, "Not found", notice("Not found", "There's nothing here.", false));
                 }
             } catch (Refused r) {
-                page(ex, r.status, "Something went wrong", "<p>" + esc(r.getMessage()) + "</p><p><a href=\"/\">Back to the start page</a></p>");
+                page(ex, r.status, "Something went wrong", notice("Something went wrong", r.getMessage(), true));
             } catch (IOException | RuntimeException e) {
-                Log.warn("web: %s %s failed: %s", ex.getRequestMethod(), ex.getRequestURI().getPath(), e);
+                Log.warn("web: %s %s failed: %s", ex.getRequestMethod(), path, e);
                 page(ex, 500, "Something went wrong",
-                        "<p>The server couldn't complete that. Try again in a moment.</p><p><a href=\"/\">Back to the start page</a></p>");
+                        notice("Something went wrong", "The server couldn't complete that. Try again in a moment.", true));
             }
         }
     }
@@ -204,17 +208,19 @@ final class JoinServer implements AutoCloseable {
     /** Install commands for the app, or a note when this server has none to offer. */
     private String installSteps() {
         if (download == null) {
-            return "<p>Ask the administrator for the vpnit app for Linux.</p>";
+            return "<poly-text>Ask the administrator for the vpnit app for Linux.</poly-text>";
         }
         String url = cfg.origin() + DOWNLOAD_PATH;
         return """
-                <p>Linux on x86_64 (Ubuntu 22.04 or newer, Debian 12, Fedora, WSL2). In a terminal on the device:</p>
-                <pre class="cmd">curl -fLo /tmp/vpnit %s
+                <poly-stack gap="3">
+                  <poly-text>Linux on x86_64 (Ubuntu 22.04 or newer, Debian 12, Fedora, WSL2). In a terminal on the device:</poly-text>
+                  <poly-code-block language="bash" copyable copy-label="Copy the commands" copied-label="Copied" label="Install commands">curl -fLo /tmp/vpnit %s
                 echo "%s  /tmp/vpnit" | sha256sum -c
                 sudo install -m 0755 /tmp/vpnit /usr/local/bin/vpnit
-                sudo vpnit ui</pre>
-                <p class="muted">The second line checks the download: it must print <code>/tmp/vpnit: OK</code>. Stop if it doesn't.
-                   Or <a href="%s" download>download it with your browser</a>.</p>
+                sudo vpnit ui</poly-code-block>
+                  <poly-text size="sm" tone="secondary">The second line checks the download: it must print <poly-code>/tmp/vpnit: OK</poly-code>.
+                    Stop if it doesn't. Or <poly-link href="%s">download it with your browser</poly-link>.</poly-text>
+                </poly-stack>
                 """.formatted(esc(url), esc(downloadSha256), esc(DOWNLOAD_PATH));
     }
 
@@ -229,7 +235,7 @@ final class JoinServer implements AutoCloseable {
         } else if (!s.groups().contains(cfg.requiredGroup())) {
             page(ex, 200, "Waiting for approval", pending(s));
         } else {
-            page(ex, 200, "Your devices", dashboard(s, null, null));
+            page(ex, 200, "Your devices", dashboard(s, null, null, "", ""));
         }
     }
 
@@ -323,7 +329,7 @@ final class JoinServer implements AutoCloseable {
         } catch (IllegalArgumentException e) {
             error = e.getMessage();
         }
-        page(ex, 200, "Your devices", dashboard(s, added, error));
+        page(ex, 200, "Your devices", added != null ? dashboard(s, added, null, "", "") : dashboard(s, null, error, label, key));
     }
 
     private void removeDevice(HttpExchange ex) throws IOException {
@@ -434,256 +440,205 @@ final class JoinServer implements AutoCloseable {
     // Pages
     // =====================================================================================================
 
+    // Pages are built from Polymorph elements (poly-*), served from /polymorph/ by this server: the theme decides
+    // every colour and size, so there's no CSS here. Forms stay plain HTML forms, so nothing needs page scripts.
+
     /** The home page for visitors who aren't signed in: what vpnit is, how joining works, and the sign-in button. */
     private String landing() {
         return """
-                <section class="card hero">
-                  <div class="hero-text">
-                    <p class="eyebrow">Open sign up · approved by hand · up to %1$d devices each</p>
-                    <h1>vpnit, a small private VPN</h1>
-                    <div class="chips">
-                      <div class="chip"><b>ChaCha20</b><span>on every packet</span></div>
-                      <div class="chip"><b>%1$d</b><span>devices per person</span></div>
-                      <div class="chip"><b>0</b><span>private keys kept here</span></div>
-                    </div>
-                  </div>
-                  <div class="hero-actions">
-                    <a class="button mint big" href="/login">Sign in<small>or create an account</small></a>
-                    <a class="button yellow big" href="#how">How it works<small>four short steps</small></a>
-                  </div>
-                </section>
+                <poly-hero title="vpnit, a small private VPN" lede="Open sign up · approved by hand · up to %1$d devices each.">
+                  <poly-inline slot="actions" gap="3" wrap>
+                    <poly-link href="/login" variant="button" button-variant="solid" size="lg">Sign in or create an account</poly-link>
+                    <poly-link href="#how" variant="button" button-variant="outline" size="lg">How it works</poly-link>
+                  </poly-inline>
+                </poly-hero>
 
-                <section class="grid3">
-                  <div class="card feature"><span class="badge b1">%2$s</span><p class="tag">Encryption</p><h2>Modern and fast</h2>
-                    <p>A Noise handshake with Curve25519 keys and ChaCha20 Poly1305 for every packet: the same building
-                       blocks WireGuard uses.</p></div>
-                  <div class="card feature"><span class="badge b2">%3$s</span><p class="tag">Keys</p><h2>Yours stays with you</h2>
-                    <p>Each device makes its own key pair. Only the public half is ever sent here, so this site never
-                       holds anything that could unlock your traffic.</p></div>
-                  <div class="card feature"><span class="badge b3">%4$s</span><p class="tag">Routing</p><h2>You choose the route</h2>
-                    <p>Send all your traffic through the VPN, or only traffic for the VPN network. Switch any time
-                       from the app on your device.</p></div>
-                </section>
+                <poly-grid columns="3" gap="5">
+                  <poly-card title="Modern and fast" description="Encryption">
+                    <poly-icon slot="leading" name="locked"></poly-icon>
+                    <poly-text>A Noise handshake with Curve25519 keys and ChaCha20 Poly1305 for every packet: the same building
+                      blocks WireGuard uses.</poly-text>
+                  </poly-card>
+                  <poly-card title="Yours stays with you" description="Keys">
+                    <poly-icon slot="leading" name="key"></poly-icon>
+                    <poly-text>Each device makes its own key pair. Only the public half is ever sent here, so this site never
+                      holds anything that could unlock your traffic.</poly-text>
+                  </poly-card>
+                  <poly-card title="You choose the route" description="Routing">
+                    <poly-icon slot="leading" name="network"></poly-icon>
+                    <poly-text>Send all your traffic through the VPN, or only traffic for the VPN network. Switch any time
+                      from the app on your device.</poly-text>
+                  </poly-card>
+                </poly-grid>
 
-                <section id="how" class="section">
-                  <h2 class="title">How it <em>works</em></h2>
-                  <div class="grid4">
-                    <div class="card step"><span class="num">01</span><h3>Create an account</h3>
-                      <p>Sign up with your email address and confirm it.</p></div>
-                    <div class="card step"><span class="num">02</span><h3>Get approved</h3>
-                      <p>The administrator approves new accounts by hand.</p></div>
-                    <div class="card step"><span class="num">03</span><h3>Add your devices</h3>
-                      <p>Install the app (below), run <code>sudo vpnit ui</code>, click <strong>Generate my key</strong> and paste the key here.</p></div>
-                    <div class="card step"><span class="num">04</span><h3>Connect</h3>
-                      <p>Paste the invite this site gives you into <code>vpnit ui</code> and click <strong>Connect</strong>.</p></div>
-                  </div>
-                </section>
+                <poly-stack gap="4">
+                  <poly-heading id="how">How it works</poly-heading>
+                  <poly-grid columns="4" gap="4">
+                    <poly-card size="sm" title="1. Create an account" heading-level="3">
+                      <poly-text size="sm" tone="secondary">Sign up with your email address and confirm it.</poly-text>
+                    </poly-card>
+                    <poly-card size="sm" title="2. Get approved" heading-level="3">
+                      <poly-text size="sm" tone="secondary">The administrator approves new accounts by hand.</poly-text>
+                    </poly-card>
+                    <poly-card size="sm" title="3. Add your devices" heading-level="3">
+                      <poly-text size="sm" tone="secondary">Install the app (below), run <poly-code>sudo vpnit ui</poly-code>,
+                        click <strong>Generate my key</strong> and paste the key here.</poly-text>
+                    </poly-card>
+                    <poly-card size="sm" title="4. Connect" heading-level="3">
+                      <poly-text size="sm" tone="secondary">Paste the invite this site gives you into <poly-code>vpnit ui</poly-code>
+                        and click <strong>Connect</strong>.</poly-text>
+                    </poly-card>
+                  </poly-grid>
+                </poly-stack>
 
-                <section class="section" id="install">
-                  <h2 class="title">Get the <em>app</em></h2>
-                  <div class="card">%5$s</div>
-                </section>
+                <poly-card title="Get the app">%2$s</poly-card>
 
-                <section class="section">
-                  <h2 class="title">Good to <em>know</em></h2>
-                  <div class="card">
-                    <dl class="faq">
-                      <dt>Which devices work?</dt>
-                      <dd>Linux, including WSL2 on Windows. With WSL2, only programs running inside WSL use the VPN.</dd>
-                      <dt>What does this site keep?</dt>
-                      <dd>Your email address, and for each device its name, public key, VPN address and when it was added.</dd>
-                      <dt>Can I remove a device?</dt>
-                      <dd>Yes. Sign in and click <strong>Remove</strong> next to it. It is cut off at once.</dd>
-                    </dl>
-                  </div>
-                </section>
-
-                <section class="card closing">
-                  <h2 class="title">Ready when <em>you are</em></h2>
-                  <div class="actions">
-                    <a class="button mint" href="/login">Sign in or create an account</a>
-                  </div>
-                </section>
-                """.formatted(cfg.maxDevices(), ICON_LOCK, ICON_KEY, ICON_ROUTE, installSteps());
+                <poly-stack gap="4">
+                  <poly-heading>Good to know</poly-heading>
+                  <poly-accordion type="multiple" items="%3$s"></poly-accordion>
+                </poly-stack>
+                """.formatted(cfg.maxDevices(), installSteps(), esc(FAQ));
     }
 
-    // Small inline icons (no images, so the strict Content-Security-Policy stays as it is).
-    private static final String ICON_LOCK = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/></svg>";
-    private static final String ICON_KEY = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"12\" r=\"4\"/><path d=\"M12 12h9M18 12v3M21 12v2\"/></svg>";
-    private static final String ICON_ROUTE = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"18\" r=\"2\"/><circle cx=\"18\" cy=\"6\" r=\"2\"/><path d=\"M8 18h6a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h6\"/></svg>";
+    private static final String FAQ = """
+            [{"value":"devices","label":"Which devices work?",
+              "content":"Linux, including WSL2 on Windows. With WSL2, only programs running inside WSL use the VPN."},
+             {"value":"kept","label":"What does this site keep?",
+              "content":"Your email address, and for each device its name, public key, VPN address and when it was added."},
+             {"value":"remove","label":"Can I remove a device?",
+              "content":"Yes. Sign in and click Remove next to it. It is cut off at once."}]""";
+
+    /** The opener of a signed-in page: its title, who's signed in, and the sign-out button. */
+    private String header(Session s, String title, String detail) {
+        String who = "Signed in as " + (s.email() == null ? "your account" : s.email()) + (detail == null ? "" : " · " + detail);
+        return """
+                <poly-page-header title="%s" description="%s">
+                  <form slot="actions" method="post" action="/logout">
+                    <input type="hidden" name="csrf" value="%s">
+                    <poly-button type="submit" variant="outline" tone="neutral" icon="signout" label="Sign out"></poly-button>
+                  </form>
+                </poly-page-header>
+                """.formatted(esc(title), esc(who), esc(s.csrf()));
+    }
 
     private String pending(Session s) {
-        return userBar(s) + """
-                <section class="card">
-                  <h2>Waiting for approval</h2>
-                  <p>Your account is set up, but it isn't approved for VPN access yet. The administrator approves accounts
-                     by adding them to the <code>%s</code> group.</p>
-                  <p>Once you've been approved, <strong>sign out and sign in again</strong> to add your devices.</p>
-                </section>
+        return header(s, "Waiting for approval", null) + """
+                <poly-card title="Your account isn't approved yet">
+                  <poly-icon slot="leading" name="time"></poly-icon>
+                  <poly-stack gap="3">
+                    <poly-text>Your account is set up, but it isn't approved for VPN access yet. The administrator approves
+                      accounts by adding them to the <poly-code>%s</poly-code> group.</poly-text>
+                    <poly-text>Once you've been approved, <strong>sign out and sign in again</strong> to add your devices.</poly-text>
+                  </poly-stack>
+                </poly-card>
                 """.formatted(esc(cfg.requiredGroup()));
     }
 
-    private String dashboard(Session s, ServerAdmin.Added added, String error) throws IOException {
-        StringBuilder b = new StringBuilder(userBar(s));
-        if (error != null) b.append("<div class=\"banner err\">").append(esc(error)).append("</div>");
-        if (added != null) {
-            b.append("""
-                    <section class="card ok">
-                      <h2>%s added</h2>
-                      <p>Its VPN address is <code>%s</code>. On that device, paste this invite into <code>vpnit ui</code>
-                         (the same page where you generated the key), choose what goes through the VPN, then <strong>Save</strong>
-                         and <strong>Connect</strong>.</p>
-                      <div class="invite">%s</div>
-                      <p class="muted">The invite contains no secret: your device keeps its own private key.</p>
-                    </section>
-                    """.formatted(esc(added.name()), esc(added.address()), esc(added.invite().encode())));
-        }
-
+    /** The signed-in page; after a failed add, {@code label} and {@code key} refill the form so nothing has to be pasted again. */
+    private String dashboard(Session s, ServerAdmin.Added added, String error, String label, String key) throws IOException {
         List<PeerStore.Row> mine = ServerAdmin.devicesOf(cfg.serverConfig(), s.subject());
         Map<String, ServerAdmin.Client> live = new HashMap<>();
         for (ServerAdmin.Client c : ServerAdmin.list(cfg.serverConfig()).clients()) live.put(c.publicKey(), c);
 
-        b.append("<section class=\"card\"><h2>Your devices <span class=\"muted\">(")
-                .append(mine.size()).append(" of ").append(cfg.maxDevices()).append(")</span></h2>");
+        StringBuilder b = new StringBuilder(header(s, "Your devices", mine.size() + " of " + cfg.maxDevices() + " devices"));
+        if (error != null) b.append("<poly-alert tone=\"danger\" title=\"The device wasn't added\">").append(esc(error)).append("</poly-alert>");
+        if (added != null) {
+            b.append("""
+                    <poly-card title="%1$s added">
+                      <poly-icon slot="leading" name="success"></poly-icon>
+                      <poly-stack gap="3">
+                        <poly-text>Its VPN address is <poly-code>%2$s</poly-code>. On that device, paste this invite into
+                          <poly-code>vpnit ui</poly-code> (the same page where you generated the key), choose what goes through
+                          the VPN, then click <strong>Save</strong> and <strong>Connect</strong>.</poly-text>
+                        <poly-code-block copyable copy-label="Copy the invite" copied-label="Copied" label="Invite">%3$s</poly-code-block>
+                        <poly-text size="sm" tone="secondary">The invite contains no secret: your device keeps its own private key.</poly-text>
+                      </poly-stack>
+                    </poly-card>
+                    """.formatted(esc(added.name()), esc(added.address()), esc(added.invite().encode())));
+        }
+
+        b.append("<poly-card title=\"Devices\">");
         if (mine.isEmpty()) {
-            b.append("<p class=\"muted\">No devices yet.</p>");
+            b.append("<poly-empty-state icon=\"device\" title=\"No devices yet\" heading-level=\"3\" description=\"Add one below.\"></poly-empty-state>");
         } else {
-            b.append("<div class=\"tablewrap\"><table><thead><tr><th>Device</th><th>VPN address</th><th>Last connected</th><th>Added</th><th></th></tr></thead><tbody>");
+            b.append("""
+                    <poly-table label="Your devices"><poly-table-head><poly-table-row>
+                      <poly-table-header>Device</poly-table-header><poly-table-header>VPN address</poly-table-header>
+                      <poly-table-header>Last connected</poly-table-header><poly-table-header>Added</poly-table-header>
+                      <poly-table-header></poly-table-header>
+                    </poly-table-row></poly-table-head><poly-table-body>
+                    """);
             for (PeerStore.Row r : mine) {
                 ServerAdmin.Client c = live.get(r.publicKey());
                 String seen = c == null || c.handshakeSecondsAgo() == null ? "–" : c.handshakeSecondsAgo() < 0 ? "never" : ago(c.handshakeSecondsAgo());
-                b.append("<tr><td>").append(esc(r.name())).append("</td><td class=\"m\">").append(esc(r.allowedIps().replace("/32", "")))
-                        .append("</td><td>").append(esc(seen)).append("</td><td>").append(esc(date(r.createdAt())))
-                        .append("</td><td><form method=\"post\" action=\"/devices/remove\">")
-                        .append("<input type=\"hidden\" name=\"csrf\" value=\"").append(esc(s.csrf())).append("\">")
-                        .append("<input type=\"hidden\" name=\"publicKey\" value=\"").append(esc(r.publicKey())).append("\">")
-                        .append("<button class=\"link\" type=\"submit\">Remove</button></form></td></tr>");
+                b.append("""
+                        <poly-table-row>
+                          <poly-table-cell>%s</poly-table-cell><poly-table-cell><poly-code>%s</poly-code></poly-table-cell>
+                          <poly-table-cell>%s</poly-table-cell><poly-table-cell>%s</poly-table-cell>
+                          <poly-table-cell><form method="post" action="/devices/remove">
+                            <input type="hidden" name="csrf" value="%s"><input type="hidden" name="publicKey" value="%s">
+                            <poly-button type="submit" variant="ghost" tone="danger" size="sm" icon="delete" label="Remove"></poly-button>
+                          </form></poly-table-cell>
+                        </poly-table-row>
+                        """.formatted(esc(r.name()), esc(r.allowedIps().replace("/32", "")), esc(seen), esc(date(r.createdAt())),
+                        esc(s.csrf()), esc(r.publicKey())));
             }
-            b.append("</tbody></table></div>");
+            b.append("</poly-table-body></poly-table>");
         }
-        b.append("</section>");
+        b.append("</poly-card>");
 
         if (mine.size() < cfg.maxDevices()) {
             b.append("""
-                    <section class="card">
-                      <h2>Add a device</h2>
-                      <ol class="steps">
-                        <li>On the device, install vpnit and start it (the last line opens a link to click):%s</li>
-                        <li>Under <strong>Your key</strong>, click <strong>Generate my key</strong>, then <strong>Copy</strong>.</li>
-                        <li>Paste the key here and give the device a name.</li>
-                      </ol>
-                      <form method="post" action="/devices" class="form">
-                        <input type="hidden" name="csrf" value="%s">
-                        <label for="name">Device name <span class="muted">letters, digits and -, e.g. laptop</span>
-                          <input id="name" name="name" maxlength="16" required pattern="[A-Za-z0-9-]{1,16}" autocomplete="off"></label>
-                        <label for="publicKey">Public key <span class="muted">from "Your key" in vpnit ui</span>
-                          <input id="publicKey" name="publicKey" required autocomplete="off" spellcheck="false" class="m"></label>
-                        <button type="submit">Add device</button>
-                      </form>
-                    </section>
-                    """.formatted(installSteps(), esc(s.csrf())));
+                    <poly-card title="Add a device">
+                      <poly-stack gap="5">
+                        <poly-stack gap="3">
+                          <poly-text><strong>1.</strong> On the device, install vpnit and start it. The last line prints a link to open.</poly-text>
+                          %s
+                        </poly-stack>
+                        <poly-text><strong>2.</strong> Under <strong>Your key</strong>, click <strong>Generate my key</strong>, then <strong>Copy</strong>.</poly-text>
+                        <poly-text><strong>3.</strong> Paste the key here and give the device a name.</poly-text>
+                        <form method="post" action="/devices">
+                          <input type="hidden" name="csrf" value="%s">
+                          <poly-stack gap="4">
+                            <poly-form-field label="Device name" description="Letters, digits and -, up to 16, e.g. laptop" required>
+                              <poly-input name="name" max-length="16" auto-complete="off" default-value="%s"></poly-input>
+                            </poly-form-field>
+                            <poly-form-field label="Public key" description="From Your key in vpnit ui on the device" required>
+                              <poly-input name="publicKey" auto-complete="off" default-value="%s"></poly-input>
+                            </poly-form-field>
+                            <poly-inline><poly-button type="submit" variant="solid" tone="accent" icon="add" label="Add device"></poly-button></poly-inline>
+                          </poly-stack>
+                        </form>
+                      </poly-stack>
+                    </poly-card>
+                    """.formatted(installSteps(), esc(s.csrf()), esc(label), esc(key)));
         }
         return b.toString();
     }
 
-    private String userBar(Session s) {
+    /** A page that only says something: an error, or that there's nothing here. */
+    private static String notice(String title, String message, boolean danger) {
         return """
-                <div class="userbar"><span>Signed in as <strong>%s</strong></span>
-                  <form method="post" action="/logout"><input type="hidden" name="csrf" value="%s"><button class="link" type="submit">Sign out</button></form>
-                </div>
-                """.formatted(esc(s.email() == null ? "your account" : s.email()), esc(s.csrf()));
+                <poly-page-header title="%s"></poly-page-header>
+                <poly-alert tone="%s">%s</poly-alert>
+                <poly-inline><poly-link href="/" variant="button" button-variant="outline">Back to the start page</poly-link></poly-inline>
+                """.formatted(esc(title), danger ? "danger" : "info", esc(message));
     }
 
     private void page(HttpExchange ex, int status, String title, String body) throws IOException {
         String html = """
                 <!doctype html>
-                <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+                <html lang="en" data-system="pop" data-palette="verdigris"><head>
+                %s<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>%s · vpnit</title>
-                <style>
-                  :root { --ink:#1c1b18; --paper:#f7f1e3; --paper2:#efe7d3; --muted:#5f5a4e; --mint:#63e0b8; --yellow:#f7c948;
-                          --amber:#8f6200; --bad:#b3261e; --night:#0b2730;
-                          --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
-                          --mono: ui-monospace, Menlo, Consolas, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; }
-                  * { box-sizing: border-box; }
-                  html { background: var(--night); }
-                  body { margin:0; min-height:100vh; color:var(--ink); font:15px/1.55 var(--sans);
-                         background:
-                           radial-gradient(60%% 45%% at 50%% 0%%, rgba(120,200,190,.55), transparent 70%%),
-                           radial-gradient(40%% 35%% at 15%% 60%%, rgba(40,110,110,.45), transparent 70%%),
-                           radial-gradient(45%% 40%% at 90%% 85%%, rgba(30,80,100,.5), transparent 70%%),
-                           linear-gradient(180deg, #24525a 0%%, #12343d 45%%, var(--night) 100%%); background-attachment: fixed; }
-                  .top { max-width: 1040px; margin: 0 auto; padding: 18px 20px 0; display:flex; justify-content:space-between; align-items:center; }
-                  .brand { font: 800 24px var(--sans); color:#fff; text-decoration:none; letter-spacing:-0.02em; }
-                  .brand span { color: var(--mint); }
-                  .top a.button { box-shadow: 2px 2px 0 var(--ink); padding: 7px 14px; font-size:14px; }
-                  main { max-width: 1040px; margin: 0 auto; padding: 22px 20px 48px; display: grid; gap: 22px; }
-                  .card { background:var(--paper); border:2px solid var(--ink); border-radius:16px; padding:22px; display:grid; gap:12px;
-                          min-width:0; align-content:start; box-shadow: 4px 4px 0 var(--ink); }
-                  .card.ok { background: #e6f8ee; }
-                  h1, h2, h3 { margin:0; } h2 { font-size:18px; } h3 { font-size:16px; } p { margin:0; }
-                  .muted { color:var(--muted); font-size:13px; font-weight:400; }
-                  code, .m { font-family: var(--mono); font-size: 13px; }
-                  em { font-style: italic; color: var(--amber); }
-                  .steps { margin:0; padding-left: 20px; display:grid; gap:6px; }
-                  a.button, button { display:inline-grid; justify-self:start; align-content:center; text-align:center; font:700 15px var(--sans);
-                          padding:11px 20px; border-radius:12px; background:var(--mint); color:var(--ink); border:2px solid var(--ink);
-                          box-shadow: 3px 3px 0 var(--ink); text-decoration:none; cursor:pointer; }
-                  a.button:active, button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
-                  a.button.yellow { background: var(--yellow); } a.button.paper { background: var(--paper); }
-                  a.button.big { font-size:18px; padding:14px 20px; width:100%%; }
-                  a.button small { display:block; font-size:12px; font-weight:600; opacity:.75; }
-                  button.link { background:none; border:none; box-shadow:none; color:var(--amber); padding:0; font-weight:700; }
-                  .userbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px; color:#fff; }
-                  .userbar form { margin:0; } .userbar button.link { color: var(--yellow); }
-                  .form { display:grid; gap:12px; } label { display:grid; gap:5px; font-weight:700; font-size:14px; }
-                  input { font: 14px var(--sans); padding:10px 12px; border-radius:10px; border:2px solid var(--ink); background:#fffdf7; color:var(--ink); width:100%%; }
-                  .tablewrap { overflow-x:auto; } table { border-collapse:collapse; width:100%%; font-size:14px; }
-                  th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid #d8ceb6; white-space:nowrap; }
-                  th { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-                  td form { margin:0; }
-                  pre.cmd { margin:0; font: 13px/1.6 var(--mono); background: var(--ink); color: #e9f7ef; border-radius:10px; padding:12px 14px;
-                          overflow-x:auto; white-space:pre; }
-                  li pre.cmd, li p { margin-top:8px; }
-                  .invite { font: 13px/1.5 var(--mono); background:#fffdf7; border:2px dashed var(--ink); border-radius:10px; padding:12px; overflow-wrap:anywhere; user-select:all; }
-                  .banner.err { background:#fde8e6; border:2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); color:var(--bad); border-radius:12px; padding:12px 14px; font-weight:600; }
-                  a { color: var(--amber); }
-
-                  .hero { grid-template-columns: 1.5fr 1fr; gap: 24px; align-items: center; padding: 28px; }
-                  .hero-text { display:grid; gap:12px; }
-                  .hero-actions { display:grid; gap:14px; }
-                  .eyebrow { font-size:13px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
-                  .hero h1 { font: 400 clamp(28px, 4.4vw, 40px)/1.12 var(--serif); letter-spacing:-0.01em; }
-                  .chips { display:grid; grid-template-columns: repeat(3, 1fr); gap:10px; margin-top:6px; }
-                  .chip { border:2px solid var(--ink); border-radius:12px; padding:8px 12px; background:var(--paper2); display:grid; }
-                  .chip b { font-size:19px; } .chip span { font-size:12px; color:var(--muted); }
-                  .grid3 { display:grid; gap:22px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-                  .grid4 { display:grid; gap:22px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-                  .badge { width:40px; height:40px; border:2px solid var(--ink); border-radius:10px; display:grid; place-items:center; }
-                  .badge svg { width:22px; height:22px; fill:none; stroke:var(--ink); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-                  .b1 { background: var(--mint); } .b2 { background: var(--yellow); } .b3 { background: #9fd8f5; }
-                  .tag { font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
-                  .section { display:grid; gap:14px; }
-                  .title { font: 400 30px/1.15 var(--serif); color:#fff; } .title em { color: var(--yellow); }
-                  .card .title { color: var(--ink); } .card .title em { color: var(--amber); }
-                  .num { font: 800 13px var(--mono); background: var(--ink); color: var(--paper); border-radius:8px; padding:3px 8px; justify-self:start; }
-                  .faq { margin:0; display:grid; gap:4px; } .faq dt { font-weight:700; margin-top:10px; } .faq dt:first-child { margin-top:0; }
-                  .faq dd { margin:0; color:var(--muted); }
-                  .closing { justify-items:center; text-align:center; padding: 30px 22px; }
-                  .closing .actions a.button { justify-self:center; }
-                  .actions { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
-                  footer { max-width:1040px; margin:0 auto; padding: 0 20px 36px; color: rgba(255,255,255,.7); font-size:13px; }
-                  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; padding:22px; } .chips { grid-template-columns: 1fr 1fr 1fr; gap:8px; }
-                    .chip { padding:6px 8px; } .chip b { font-size:16px; } }
-                  @media (prefers-reduced-motion: reduce) { a.button:active, button:active { transform:none; } }
-                </style></head>
+                </head>
                 <body>
-                <nav class="top"><a class="brand" href="/">vpn<span>it</span></a>%s</nav>
-                <main>
+                <poly-stack gap="8" p="6">
                 %s
-                </main>
-                <footer>vpnit · a userspace VPN written in Java · private keys never leave your devices</footer>
+                <poly-text size="sm" tone="secondary">vpnit · a userspace VPN written in Java · private keys never leave your devices</poly-text>
+                </poly-stack>
                 </body></html>
-                """.formatted(esc(title), session(ex) == null ? "<a class=\"button paper\" href=\"/login\">Sign in</a>" : "", body);
+                """.formatted(Assets.polymorphHead(), esc(title), body);
         UiServer.send(ex, status, "text/html; charset=utf-8", html);
     }
 

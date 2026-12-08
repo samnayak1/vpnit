@@ -1,0 +1,1 @@
+import{t as e}from"./composition-ChkgUGQ-.js";function t(t,n){let r=t.ownerDocument.defaultView;if(r===null)return()=>{};let i=i=>{if(i.key!==`Escape`||e(i))return;let a=i.target;!(a instanceof r.Node)||!t.contains(a)||(n===void 0||n())&&i.preventDefault()};return r.addEventListener(`keydown`,i,!0),()=>r.removeEventListener(`keydown`,i,!0)}export{t};

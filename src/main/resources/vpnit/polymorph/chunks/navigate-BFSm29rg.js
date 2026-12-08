@@ -1,0 +1,1 @@
+import{A as e,b as t}from"./normalize-props-BnU9S5ZR.js";import{n}from"./raf-B8NBjsK_.js";function r(r){let i=()=>{let t=e(r);r.dispatchEvent(new t.MouseEvent(`click`))};t()?n(r,`keyup`,i):queueMicrotask(i)}export{r as t};

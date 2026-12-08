@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Badge-Bmfp6BQS.js";var n={tag:`poly-badge`,member:`Badge`,props:{count:`number`,dot:`boolean`,icon:`string`,max:`number`,tone:`string`,variant:`string`},events:{},slots:[`children`]},r=e(n,t);export{r as PolyBadge,n as definition};

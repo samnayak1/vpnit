@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import{t}from"./JsonTree-Bp80nDwQ.js";import"./src-CUCw8q6p.js";var n={tag:`poly-json-tree`,member:`JsonTree`,props:{data:`json`,defaultDepth:`number`,label:`string`},events:{},slots:[]},r=e(n,t);export{r as PolyJsonTree,n as definition};

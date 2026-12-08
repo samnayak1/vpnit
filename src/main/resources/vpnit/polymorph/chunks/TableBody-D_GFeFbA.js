@@ -1,0 +1,1 @@
+import{B as e,C as t,F as n,v as r}from"./element-CMj0B_j4.js";var i=e(`<tbody>`);function a(e){let a=r(e);return t(()=>(()=>{var e=i();return n(e,()=>a.children),e})())}export{a as t};

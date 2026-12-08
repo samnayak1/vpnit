@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import{t}from"./Avatar-CpU6h3zi.js";import"./src-CUCw8q6p.js";var n={tag:`poly-avatar`,member:`Avatar`,props:{label:`string`,name:`string`,size:`string`,src:`string`},events:{},slots:[]},r=e(n,t);export{r as PolyAvatar,n as definition};

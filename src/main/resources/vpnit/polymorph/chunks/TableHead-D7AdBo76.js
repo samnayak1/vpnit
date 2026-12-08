@@ -1,0 +1,1 @@
+import{B as e,C as t,F as n,N as r,Y as i,v as a}from"./element-CMj0B_j4.js";import{t as o}from"./table.module-ClbSpTij.js";var s=e(`<thead>`);function c(e){let c=a(e);return t(()=>(()=>{var e=s();return n(e,()=>c.children),i(()=>r(e,o.head)),e})())}export{c as t};

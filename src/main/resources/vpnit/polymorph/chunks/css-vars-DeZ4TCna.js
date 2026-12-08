@@ -1,0 +1,1 @@
+function e(e){return`--pm-${e.replace(/\./g,`-`).replace(/([a-z0-9])([A-Z])/g,`$1-$2`).toLowerCase()}`}function t(t,n){let r=e(t);return n===void 0?`var(${r})`:`var(${r}, ${n})`}var n={system:`data-system`,palette:`data-palette`,mode:`data-mode`,density:`data-density`,tone:`data-tone`,motion:`data-motion`};export{t as n,e as r,n as t};

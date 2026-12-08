@@ -1,0 +1,1 @@
+function e(e,t,n,r,i){if(e===null||t.includes(e.id))return e;if(typeof document>`u`)return null;let a=r?.ownerDocument??document,o=a.activeElement;if(!(o===null||o===a.body||i?.contains(o)===!0))return null;let s=Math.min(e.at,t.length-1);return((s>=0?n(s):null)??r)?.focus(),null}export{e as t};

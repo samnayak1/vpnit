@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./Kbd-BiKzkGA4.js";var n={tag:`poly-kbd`,member:`Kbd`,props:{},events:{},slots:[`children`]},r=e(n,t);export{r as PolyKbd,n as definition};

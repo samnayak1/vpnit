@@ -1,0 +1,1 @@
+import{n as e}from"./webmcp-Dro53ATH.js";function t(t,n){return e({load:()=>import(`./agent-DfOqpL9c.js`),options:{}},t,n)}export{t as registerForSetting};

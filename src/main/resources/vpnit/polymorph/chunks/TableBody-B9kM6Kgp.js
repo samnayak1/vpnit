@@ -1,0 +1,1 @@
+import{n as e}from"./element-CMj0B_j4.js";import"./src-CUCw8q6p.js";import{t}from"./TableBody-D_GFeFbA.js";var n={tag:`poly-table-body`,member:`TableBody`,props:{},events:{},slots:[`children`],structural:!0,within:`poly-table`},r=e(n,t);export{r as PolyTableBody,n as definition};

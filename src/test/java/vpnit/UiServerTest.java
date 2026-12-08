@@ -80,6 +80,42 @@ class UiServerTest {
     }
 
     @Test
+    void servesItsScriptAndPolymorphWithoutInlineCode() throws Exception {
+        String csp = get("/", null).headers().firstValue("Content-Security-Policy").orElseThrow();
+        assertTrue(csp.contains("script-src 'self'") && csp.contains("style-src 'self'"), csp);
+        assertFalse(csp.contains("unsafe-inline"), csp);
+
+        var js = get("/ui.js", null);
+        assertEquals(200, js.statusCode());
+        assertTrue(js.headers().firstValue("Content-Type").orElseThrow().startsWith("text/javascript"));
+        assertTrue(js.body().contains("/api/state"));
+
+        var poly = get("/polymorph/polymorph.js", null);
+        assertEquals(200, poly.statusCode());
+        assertEquals("no-cache", poly.headers().firstValue("Cache-Control").orElseThrow());
+        String etag = poly.headers().firstValue("ETag").orElseThrow();
+        var again = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + ui.port() + "/polymorph/polymorph.js"))
+                .header("If-None-Match", etag).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(304, again.statusCode());
+
+        var css = get("/polymorph/theme.css", null);
+        assertEquals(200, css.statusCode());
+        assertTrue(css.headers().firstValue("Content-Type").orElseThrow().startsWith("text/css"));
+
+        // Every chunk polymorph.js imports is there, and cached for good (its name changes with its content).
+        var m = java.util.regex.Pattern.compile("\\./chunks/([A-Za-z0-9_.-]+\\.js)").matcher(poly.body());
+        assertTrue(m.find());
+        var chunk = get("/polymorph/chunks/" + m.group(1), null);
+        assertEquals(200, chunk.statusCode());
+        assertTrue(chunk.headers().firstValue("Cache-Control").orElseThrow().contains("immutable"));
+
+        for (String bad : new String[] {"/polymorph/LICENSE", "/polymorph/nope.js", "/polymorph/chunks/../polymorph.js",
+                "/polymorph/%2e%2e/ui/ui.js", "/polymorph/sub/dir/x.js", "/index.html"}) {
+            assertEquals(404, get(bad, null).statusCode(), bad);
+        }
+    }
+
+    @Test
     void apiRequiresTheToken() throws Exception {
         assertEquals(401, get("/api/state", null).statusCode());
         assertEquals(401, get("/api/state", "wrong").statusCode());

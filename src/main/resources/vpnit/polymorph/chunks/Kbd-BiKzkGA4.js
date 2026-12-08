@@ -1,0 +1,1 @@
+import{B as e,C as t,F as n,N as r,Y as i,v as a}from"./element-CMj0B_j4.js";var o={kbd:`_kbd_ma1lf_7`},s=e(`<kbd data-member=kbd>`);function c(e){let c=a(e);return t(()=>(()=>{var e=s();return n(e,()=>c.children),i(()=>r(e,o.kbd)),e})())}export{c as t};
